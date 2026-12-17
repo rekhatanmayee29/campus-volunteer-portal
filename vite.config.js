@@ -3,5 +3,6 @@ import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 
 export default defineConfig({
-  base: '/campus-volunteer-portal/'
+  plugins: [react(), tailwindcss()],
+  base: '/',
 })
