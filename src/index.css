@@ -1,0 +1,31 @@
+@import "tailwindcss";
+
+:root {
+  --ink: #0B0F14;
+  --navy: #0B1A5C;
+  --royal: #2F5BFF;
+  --lime: #D4F53C;
+  --white: #FFFFFF;
+}
+
+@layer base {
+  body {
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+    color: #0B0F14;
+    background-color: #EEF2FF;
+    background-image:
+      radial-gradient(circle at 12% 10%, rgba(47, 91, 255, 0.14), transparent 42%),
+      radial-gradient(circle at 88% 88%, rgba(212, 245, 60, 0.24), transparent 45%),
+      linear-gradient(180deg, #F5F7FF 0%, #E7ECFF 100%);
+    min-height: 100vh;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  code, .font-mono-tag {
+    font-family: 'JetBrains Mono', monospace;
+  }
+}
+
+.brand-hero-gradient {
+  background: linear-gradient(90deg, #0B0F14 0%, #0B1A5C 42%, #2F5BFF 72%, #D4F53C 100%);
+}

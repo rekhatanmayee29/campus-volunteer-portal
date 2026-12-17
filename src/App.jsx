@@ -1,0 +1,819 @@
+import { useState, useEffect } from 'react'
+import { supabase } from './supabaseClient'
+import AdminPanel from './AdminPanel'
+import AuthView from './AuthView'
+import { Lock, CheckCircle2, Users, Calendar, Briefcase, LogOut, Sparkles, Clock, ShieldCheck, Pencil } from 'lucide-react'
+
+const SKILL_OPTIONS = ['Anchoring', 'Public Speaking', 'Canva / Design', 'Video Editing', 'Coding / Tech', 'Logistics & Crowd', 'Photography', 'Hospitality']
+const BRANCH_OPTIONS = ['CSE', 'AI & DS', 'ECE', 'EEE', 'MECH', 'CIVIL', 'IT']
+const CAMPUS_OPTIONS = ['KIET', 'KIET+', 'KIEW']
+const RESIDENCE_OPTIONS = ['Hosteler', 'Dayscholar']
+const PROGRAM_OPTIONS = ['Diploma', 'B.Tech', 'MBA', 'MCA', 'M.Tech']
+
+const APP_STATUS_BADGE = {
+  applied: 'bg-[#EEF2FF] text-[#0B1A5C] border-[#2F5BFF]/20',
+  shortlisted: 'bg-[#2F5BFF]/12 text-[#2F5BFF] border-[#2F5BFF]/30',
+  selected: 'bg-[#D4F53C] text-[#0B0F14] border-[#0B0F14]/15',
+  waitlisted: 'bg-amber-100 text-[#0B0F14] border-amber-300',
+  rejected: 'bg-rose-100 text-rose-900 border-rose-200',
+}
+
+export default function App() {
+  const [session, setSession] = useState(null)
+  const [profile, setProfile] = useState(null)
+  const [loading, setLoading] = useState(true)
+  const [viewMode, setViewMode] = useState('student') // 'student' | 'admin'
+
+  // Profile setup & edit state
+  const [fullName, setFullName] = useState('')
+  const [rollNo, setRollNo] = useState('')
+  const [campus, setCampus] = useState('KIET')
+  const [program, setProgram] = useState('B.Tech')
+  const [residenceType, setResidenceType] = useState('Dayscholar')
+  const [year, setYear] = useState(2)
+  const [branch, setBranch] = useState('AI & DS')
+  const [skills, setSkills] = useState([])
+
+  // Edit profile modal state
+  const [editingProfile, setEditingProfile] = useState(false)
+  const [savingProfile, setSavingProfile] = useState(false)
+  const [profileError, setProfileError] = useState('')
+
+  // Portal tabs & data
+  const [activeTab, setActiveTab] = useState('roles') // 'roles' | 'applications'
+  const [events, setEvents] = useState([])
+  const [myApps, setMyApps] = useState([])
+  const [applyingRole, setApplyingRole] = useState(null)
+  const [pitchNote, setPitchNote] = useState('')
+  const [submitting, setSubmitting] = useState(false)
+
+  const isAdmin = profile?.role === 'committee_lead' || profile?.role === 'super_admin'
+
+  useEffect(() => {
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      setSession(session)
+      if (session) loadUserData(session.user.id)
+      else setLoading(false)
+    })
+
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      setSession(session)
+      if (session) loadUserData(session.user.id)
+      else {
+        setProfile(null)
+        setViewMode('student')
+        setLoading(false)
+      }
+    })
+
+    return () => subscription.unsubscribe()
+  }, [])
+
+  async function loadUserData(userId) {
+    setLoading(true)
+    const { data: prof } = await supabase.from('profiles').select('*').eq('id', userId).single()
+    setProfile(prof || null)
+    if (prof) {
+      await refreshDashboardData(userId)
+    }
+    setLoading(false)
+  }
+
+  async function refreshDashboardData(userId = profile?.id || session?.user?.id) {
+    if (!userId) return
+    await Promise.all([fetchEvents(), fetchMyApplications(userId)])
+  }
+
+  async function fetchEvents() {
+    const { data } = await supabase
+      .from('events')
+      .select('*, volunteer_roles(*)')
+      .order('event_date', { ascending: true })
+    setEvents(data || [])
+  }
+
+  async function fetchMyApplications(userId) {
+    const { data } = await supabase
+      .from('applications')
+      .select('*, volunteer_roles(role_name, events(title, event_date))')
+      .eq('user_id', userId)
+      .order('applied_at', { ascending: false })
+    setMyApps(data || [])
+  }
+
+  async function handleSaveProfile(e) {
+    e.preventDefault()
+    const { data, error } = await supabase
+      .from('profiles')
+      .insert([{
+        id: session.user.id,
+        email: session.user.email,
+        full_name: fullName.trim(),
+        roll_no: rollNo.trim().toUpperCase(),
+        campus,
+        program,
+        residence_type: residenceType,
+        year: Number(year),
+        branch,
+        skills
+      }])
+      .select()
+      .single()
+
+    if (error) {
+      alert(error.message)
+    } else {
+      setProfile(data)
+      await refreshDashboardData(session.user.id)
+    }
+  }
+
+  function openEditProfile() {
+    if (!profile) return
+    setFullName(profile.full_name || '')
+    setRollNo(profile.roll_no || '')
+    setCampus(profile.campus || 'KIET')
+    setProgram(profile.program || 'B.Tech')
+    setResidenceType(profile.residence_type || 'Dayscholar')
+    setYear(profile.year || 2)
+    setBranch(profile.branch || 'AI & DS')
+    setSkills(Array.isArray(profile.skills) ? profile.skills : [])
+    setProfileError('')
+    setEditingProfile(true)
+  }
+
+  async function handleUpdateProfile(e) {
+    e.preventDefault()
+    if (!profile) return
+    setSavingProfile(true)
+    setProfileError('')
+
+    const { data, error } = await supabase
+      .from('profiles')
+      .update({
+        full_name: fullName.trim(),
+        roll_no: rollNo.trim().toUpperCase(),
+        campus,
+        program,
+        residence_type: residenceType,
+        year: Number(year),
+        branch,
+        skills,
+      })
+      .eq('id', profile.id)
+      .select()
+      .single()
+
+    setSavingProfile(false)
+
+    if (error) {
+      setProfileError(error.message)
+    } else {
+      setProfile(data)
+      setEditingProfile(false)
+    }
+  }
+
+  function toggleSkill(skill) {
+    setSkills(prev => prev.includes(skill) ? prev.filter(s => s !== skill) : [...prev, skill])
+  }
+
+  // Eligibility checker (year & branch enforce eligibility; required_skill is shown as a preference)
+  function checkEligibility(role) {
+    if (!profile) return { eligible: false, reason: 'Complete profile first' }
+    if (role.allowed_years?.length && !role.allowed_years.includes(profile.year)) {
+      return { eligible: false, reason: `Open only to Year ${role.allowed_years.join(', ')}` }
+    }
+    if (role.allowed_branches?.length && !role.allowed_branches.includes(profile.branch)) {
+      return { eligible: false, reason: `Restricted to ${role.allowed_branches.join(', ')}` }
+    }
+    return { eligible: true, reason: '' }
+  }
+
+  async function handleApplySubmit(e) {
+    e.preventDefault()
+    if (!applyingRole) return
+    setSubmitting(true)
+
+    const { data: statusResult, error } = await supabase.rpc('apply_for_role', {
+      p_role_id: applyingRole.id,
+      p_user_id: profile.id,
+      p_pitch: pitchNote.trim()
+    })
+
+    setSubmitting(false)
+    if (error) {
+      alert(error.message.includes('duplicate') ? 'You already applied for this role!' : error.message)
+    } else {
+      alert(statusResult === 'waitlisted'
+        ? 'Seats just filled! You have been added to the Waitlist.'
+        : 'Application submitted successfully!')
+      setApplyingRole(null)
+      setPitchNote('')
+      await refreshDashboardData(profile.id)
+    }
+  }
+
+  if (loading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center text-[#0B1A5C] font-semibold">
+        Loading Campus Portal...
+      </div>
+    )
+  }
+
+  // SCREEN 1: SLIDING LOGIN / SIGN UP VIEW
+  if (!session) {
+    return <AuthView />
+  }
+
+  // SCREEN 2: ONE-TIME PROFILE SETUP
+  if (!profile) {
+    return (
+      <div className="min-h-screen flex items-center justify-center p-4">
+        <div className="max-w-lg w-full bg-white rounded-3xl shadow-[0_20px_50px_rgba(11,15,20,0.08)] border border-[#0B1A5C]/12 p-8">
+          <span className="font-mono-tag inline-flex items-center text-[11px] font-semibold uppercase tracking-[0.08em] text-[#0B1A5C] bg-[#EEF2FF] px-3 py-1 rounded-full mb-3">
+            Step 1 of 1
+          </span>
+          <h2 className="text-2xl font-extrabold tracking-tight text-[#0B0F14]">
+            Complete Your Volunteer Profile<span className="text-[#2F5BFF]">.</span>
+          </h2>
+          <p className="text-[#0B1A5C]/75 text-sm mt-1 mb-6">
+            Fill this once—it auto-fills for every future college event.
+          </p>
+
+          <form onSubmit={handleSaveProfile} className="space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-1.5">Full Name</label>
+                <input
+                  required
+                  value={fullName}
+                  onChange={e => setFullName(e.target.value)}
+                  placeholder="e.g. Rekha Tanmayee"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#0B1A5C]/20 bg-[#F5F7FF] text-sm text-[#0B0F14] focus:bg-white focus:border-[#2F5BFF] focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-1.5">Roll Number</label>
+                <input
+                  required
+                  value={rollNo}
+                  onChange={e => setRollNo(e.target.value)}
+                  placeholder="e.g. 23B21A4501"
+                  className="font-mono-tag w-full px-3.5 py-2.5 rounded-xl border border-[#0B1A5C]/20 bg-[#F5F7FF] text-sm text-[#0B0F14] uppercase focus:bg-white focus:border-[#2F5BFF] focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div>
+                <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-1.5">Campus</label>
+                <select
+                  value={campus}
+                  onChange={e => setCampus(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#0B1A5C]/20 bg-white text-sm text-[#0B0F14] focus:border-[#2F5BFF] focus:outline-none"
+                >
+                  {CAMPUS_OPTIONS.map(c => <option key={c} value={c}>{c}</option>)}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-1.5">Program</label>
+                <select
+                  value={program}
+                  onChange={e => setProgram(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#0B1A5C]/20 bg-white text-sm text-[#0B0F14] focus:border-[#2F5BFF] focus:outline-none"
+                >
+                  {PROGRAM_OPTIONS.map(p => <option key={p} value={p}>{p}</option>)}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-1.5">Stay Type</label>
+                <select
+                  value={residenceType}
+                  onChange={e => setResidenceType(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#0B1A5C]/20 bg-white text-sm text-[#0B0F14] focus:border-[#2F5BFF] focus:outline-none"
+                >
+                  {RESIDENCE_OPTIONS.map(r => <option key={r} value={r}>{r}</option>)}
+                </select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-1.5">Year of Study</label>
+                <select
+                  value={year}
+                  onChange={e => setYear(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#0B1A5C]/20 bg-white text-sm text-[#0B0F14] focus:border-[#2F5BFF] focus:outline-none"
+                >
+                  <option value={1}>1st Year</option>
+                  <option value={2}>2nd Year</option>
+                  <option value={3}>3rd Year</option>
+                  <option value={4}>4th Year</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-1.5">Branch</label>
+                <select
+                  value={branch}
+                  onChange={e => setBranch(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#0B1A5C]/20 bg-white text-sm text-[#0B0F14] focus:border-[#2F5BFF] focus:outline-none"
+                >
+                  {BRANCH_OPTIONS.map(b => <option key={b} value={b}>{b}</option>)}
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-2">
+                Your Skills (Shown as preferences on roles)
+              </label>
+              <div className="flex flex-wrap gap-2">
+                {SKILL_OPTIONS.map(skill => {
+                  const active = skills.includes(skill)
+                  return (
+                    <button
+                      type="button"
+                      key={skill}
+                      onClick={() => toggleSkill(skill)}
+                      className={`px-3.5 py-1.5 rounded-full text-xs font-bold border transition cursor-pointer ${
+                        active
+                          ? 'bg-[#D4F53C] text-[#0B0F14] border-[#0B0F14]'
+                          : 'bg-[#F5F7FF] text-[#0B1A5C] border-[#0B1A5C]/15 hover:border-[#2F5BFF]'
+                      }`}
+                    >
+                      {skill}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              className="w-full bg-linear-to-r from-[#0B1A5C] to-[#2F5BFF] hover:brightness-105 text-white font-extrabold text-sm py-3 rounded-full mt-2 shadow-[0_8px_20px_rgba(47,91,255,0.24)] transition cursor-pointer"
+            >
+              Save Profile & Explore Roles
+            </button>
+          </form>
+        </div>
+      </div>
+    )
+  }
+
+  // SCREEN 3: MAIN DASHBOARD (STUDENT VIEW + COMMITTEE ADMIN PANEL)
+  const appliedRoleIds = new Set(myApps.map(a => a.role_id))
+
+  return (
+    <div className="min-h-screen text-[#0B0F14]">
+      {/* Top Navbar */}
+      <header className="bg-white/95 backdrop-blur border-b border-[#0B1A5C]/12 sticky top-0 z-10">
+        <div className="max-w-5xl mx-auto px-4 h-16 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 font-extrabold text-lg tracking-tight text-[#0B0F14]">
+            <span className="w-7 h-7 rounded-full bg-[#D4F53C] text-[#0B0F14] flex items-center justify-center">
+              <Sparkles className="w-4 h-4" />
+            </span>
+            <span>CampusCrew<span className="text-[#2F5BFF]">.</span></span>
+          </div>
+
+          <div className="flex items-center gap-2.5 sm:gap-3">
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => setViewMode(prev => (prev === 'student' ? 'admin' : 'student'))}
+                className="px-3.5 py-1.5 rounded-full bg-[#2F5BFF] hover:bg-[#0B1A5C] text-white text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
+              >
+                <ShieldCheck className="w-4 h-4 text-[#D4F53C]" />
+                {viewMode === 'student' ? 'Open Admin Panel' : 'Back to Student View'}
+              </button>
+            )}
+            <span className="hidden md:inline text-xs font-semibold text-[#0B1A5C]">
+              {profile.full_name} •{' '}
+              <span className="font-mono-tag bg-[#EEF2FF] text-[#0B0F14] px-2 py-0.5 rounded-full">
+                {profile.roll_no}
+              </span>
+              {profile.campus && (
+                <span className="ml-1.5 font-mono-tag bg-[#D4F53C] text-[#0B0F14] px-2 py-0.5 rounded-full">
+                  {profile.campus}
+                </span>
+              )}
+            </span>
+            <button
+              type="button"
+              onClick={openEditProfile}
+              className="px-3 py-1 rounded-full border border-[#0B1A5C]/20 bg-white hover:border-[#2F5BFF] text-[#0B1A5C] text-xs font-bold inline-flex items-center gap-1 transition cursor-pointer"
+            >
+              <Pencil className="w-3.5 h-3.5" /> Edit Profile
+            </button>
+            <button
+              type="button"
+              onClick={() => supabase.auth.signOut()}
+              className="text-[#0B1A5C]/75 hover:text-rose-600 flex items-center gap-1 text-xs font-bold transition cursor-pointer"
+            >
+              <LogOut className="w-4 h-4" /> Logout
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main className="max-w-5xl mx-auto px-4 py-8">
+        {isAdmin && viewMode === 'admin' ? (
+          <AdminPanel
+            currentProfile={profile}
+            onDataChanged={() => refreshDashboardData(profile.id)}
+          />
+        ) : (
+          <>
+            {/* Navigation Tabs */}
+            <div className="flex gap-2 mb-6 border-b border-[#0B1A5C]/12 pb-3">
+              <button
+                type="button"
+                onClick={() => setActiveTab('roles')}
+                className={`px-4 py-2 rounded-full text-xs sm:text-sm font-bold transition cursor-pointer ${
+                  activeTab === 'roles'
+                    ? 'bg-[#2F5BFF] text-white shadow-xs'
+                    : 'text-[#0B1A5C] hover:bg-white/80'
+                }`}
+              >
+                Open Volunteer Roles
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('applications')}
+                className={`px-4 py-2 rounded-full text-xs sm:text-sm font-bold transition flex items-center gap-2 cursor-pointer ${
+                  activeTab === 'applications'
+                    ? 'bg-[#2F5BFF] text-white shadow-xs'
+                    : 'text-[#0B1A5C] hover:bg-white/80'
+                }`}
+              >
+                My Applications
+                <span
+                  className={`font-mono-tag text-xs px-2 py-0.5 rounded-full ${
+                    activeTab === 'applications'
+                      ? 'bg-[#D4F53C] text-[#0B0F14] font-bold'
+                      : 'bg-white text-[#0B1A5C]'
+                  }`}
+                >
+                  {myApps.length}
+                </span>
+              </button>
+            </div>
+
+            {/* TAB 1: EVENT & ROLE FEED */}
+            {activeTab === 'roles' && (
+              <div className="space-y-8">
+                {events.length === 0 ? (
+                  <div className="bg-white rounded-3xl border border-dashed border-[#0B1A5C]/25 p-12 text-center">
+                    <Briefcase className="w-10 h-10 text-[#2F5BFF] mx-auto mb-3" />
+                    <h3 className="font-bold text-lg text-[#0B0F14]">No events posted yet</h3>
+                    <p className="text-[#0B1A5C]/70 text-sm mt-1">
+                      Click <strong className="text-[#0B0F14]">Open Admin Panel</strong> above to publish your first event and volunteer roles.
+                    </p>
+                  </div>
+                ) : (
+                  events.map(event => (
+                    <section key={event.id} className="bg-white rounded-3xl border border-[#0B1A5C]/12 p-6 shadow-[0_12px_30px_rgba(11,15,20,0.04)]">
+                      <div className="flex flex-wrap items-center justify-between gap-2 mb-4 pb-4 border-b border-[#0B1A5C]/10">
+                        <div>
+                          <h2 className="text-xl font-extrabold tracking-tight text-[#0B0F14]">{event.title}</h2>
+                          <p className="text-[#0B1A5C]/75 text-sm mt-0.5">{event.description}</p>
+                        </div>
+                        <span className="font-mono-tag inline-flex items-center gap-1.5 text-xs font-semibold bg-[#EEF2FF] text-[#0B1A5C] px-3.5 py-1.5 rounded-full">
+                          <Calendar className="w-3.5 h-3.5 text-[#2F5BFF]" /> {event.event_date}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        {event.volunteer_roles?.map(role => {
+                          const spotsLeft = Math.max(0, role.max_vacancies - role.filled_count)
+                          const isFull = spotsLeft === 0
+                          const alreadyApplied = appliedRoleIds.has(role.id)
+                          const { eligible, reason } = checkEligibility(role)
+
+                          return (
+                            <div
+                              key={role.id}
+                              className="border border-[#0B1A5C]/12 rounded-2xl p-5 flex flex-col justify-between bg-[#F5F7FF]/45 hover:border-[#2F5BFF]/50 transition"
+                            >
+                              <div>
+                                <div className="flex items-start justify-between gap-2">
+                                  <h3 className="font-bold text-base text-[#0B0F14]">{role.role_name}</h3>
+                                  <span
+                                    className={`text-xs font-bold px-2.5 py-1 rounded-full shrink-0 ${
+                                      isFull
+                                        ? 'bg-amber-100 text-[#0B0F14]'
+                                        : 'bg-[#D4F53C] text-[#0B0F14]'
+                                    }`}
+                                  >
+                                    <Users className="w-3 h-3 inline mr-1" />
+                                    {isFull ? 'Waitlist Open' : `${spotsLeft} of ${role.max_vacancies} left`}
+                                  </span>
+                                </div>
+                                <p className="text-[#0B1A5C]/75 text-sm mt-2">{role.description}</p>
+
+                                {/* Eligibility & Preference Tags */}
+                                <div className="flex flex-wrap gap-1.5 mt-3">
+                                  <span className="font-mono-tag text-[11px] bg-white text-[#0B1A5C] border border-[#0B1A5C]/12 px-2.5 py-0.5 rounded-full">
+                                    Year: {role.allowed_years?.join(', ') || 'All'}
+                                  </span>
+                                  {role.required_skill && (
+                                    <span className="text-[11px] font-semibold bg-[#EEF2FF] text-[#2F5BFF] border border-[#2F5BFF]/20 px-2.5 py-0.5 rounded-full">
+                                      Skill: {role.required_skill}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+
+                              <div className="mt-5 pt-3 border-t border-[#0B1A5C]/10">
+                                {alreadyApplied ? (
+                                  <button
+                                    type="button"
+                                    disabled
+                                    className="w-full py-2 rounded-full bg-[#D4F53C]/45 text-[#0B0F14] font-bold text-xs flex items-center justify-center gap-1.5"
+                                  >
+                                    <CheckCircle2 className="w-4 h-4" /> Applied
+                                  </button>
+                                ) : !eligible ? (
+                                  <button
+                                    type="button"
+                                    disabled
+                                    className="w-full py-2 rounded-full bg-[#EEF2FF] text-[#0B1A5C]/65 font-semibold text-xs flex items-center justify-center gap-1.5 cursor-not-allowed"
+                                  >
+                                    <Lock className="w-3.5 h-3.5" /> {reason}
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => setApplyingRole(role)}
+                                    className="w-full py-2.5 rounded-full bg-[#2F5BFF] hover:bg-[#0B1A5C] text-white font-bold text-xs transition cursor-pointer"
+                                  >
+                                    {isFull ? 'Join Waitlist' : 'Apply Now'}
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          )
+                        })}
+                      </div>
+                    </section>
+                  ))
+                )}
+              </div>
+            )}
+
+            {/* TAB 2: MY APPLICATIONS TRACKER */}
+            {activeTab === 'applications' && (
+              <div className="space-y-3">
+                {myApps.length === 0 ? (
+                  <p className="text-[#0B1A5C]/70 text-sm bg-white p-8 rounded-2xl border border-[#0B1A5C]/12 text-center">
+                    You haven&apos;t applied to any volunteer roles yet.
+                  </p>
+                ) : (
+                  myApps.map(app => (
+                    <div
+                      key={app.id}
+                      className="bg-white p-5 rounded-2xl border border-[#0B1A5C]/12 flex items-center justify-between gap-3"
+                    >
+                      <div>
+                        <h4 className="font-bold text-[#0B0F14]">{app.volunteer_roles?.role_name}</h4>
+                        <p className="text-xs text-[#0B1A5C]/70 mt-0.5">
+                          {app.volunteer_roles?.events?.title} •{' '}
+                          <span className="font-mono-tag">{app.volunteer_roles?.events?.event_date}</span>
+                        </p>
+                      </div>
+                      <span
+                        className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold capitalize border ${
+                          APP_STATUS_BADGE[app.status] || 'bg-[#EEF2FF] text-[#0B1A5C] border-[#2F5BFF]/20'
+                        }`}
+                      >
+                        <Clock className="w-3.5 h-3.5" /> {app.status}
+                      </span>
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
+          </>
+        )}
+      </main>
+
+      {/* APPLY MODAL */}
+      {applyingRole && (
+        <div className="fixed inset-0 bg-[#0B0F14]/50 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+          <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-[#0B1A5C]/15">
+            <h3 className="text-lg font-extrabold text-[#0B0F14]">
+              Apply for {applyingRole.role_name}<span className="text-[#2F5BFF]">.</span>
+            </h3>
+            <p className="text-xs text-[#0B1A5C]/75 mt-1">
+              Applying as <strong className="text-[#0B0F14]">{profile.full_name}</strong> ({profile.roll_no} • {profile.campus ? `${profile.campus} • ` : ''}{profile.program ? `${profile.program} • ` : ''}Year {profile.year} {profile.branch})
+            </p>
+
+            {applyingRole.required_skill && !profile.skills?.includes(applyingRole.required_skill) && (
+              <p className="text-xs text-[#0B0F14] bg-[#D4F53C]/35 border border-[#0B1A5C]/15 rounded-xl p-2.5 mt-3 font-medium">
+                Heads up: This role prefers <strong>{applyingRole.required_skill}</strong>, which isn&apos;t listed on your profile—you can still apply and mention your interest below.
+              </p>
+            )}
+
+            <form onSubmit={handleApplySubmit} className="mt-4 space-y-4">
+              <div>
+                <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-1.5">
+                  Why should we pick you? (Optional short note)
+                </label>
+                <textarea
+                  rows={3}
+                  value={pitchNote}
+                  onChange={e => setPitchNote(e.target.value)}
+                  placeholder="Mention any past event experience..."
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#0B1A5C]/20 bg-[#F5F7FF] text-sm text-[#0B0F14] focus:bg-white focus:border-[#2F5BFF] focus:outline-none"
+                />
+              </div>
+              <div className="flex gap-2 justify-end">
+                <button
+                  type="button"
+                  onClick={() => setApplyingRole(null)}
+                  className="px-4 py-2 text-xs font-bold text-[#0B1A5C] hover:bg-[#EEF2FF] rounded-full transition cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="px-5 py-2 text-xs font-extrabold bg-[#2F5BFF] hover:bg-[#0B1A5C] text-white rounded-full transition cursor-pointer"
+                >
+                  {submitting ? 'Submitting...' : 'Confirm Application'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* EDIT PROFILE MODAL */}
+      {editingProfile && (
+        <div className="fixed inset-0 bg-[#0B0F14]/50 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+          <div className="bg-white rounded-3xl max-w-lg w-full p-6 shadow-2xl border border-[#0B1A5C]/15">
+            <h3 className="text-xl font-extrabold tracking-tight text-[#0B0F14]">
+              Edit Volunteer Profile<span className="text-[#2F5BFF]">.</span>
+            </h3>
+            <p className="text-xs text-[#0B1A5C]/75 mt-1">
+              Keep your campus, program, stay type, academic year, branch, and skills up to date.
+            </p>
+
+            {profileError && (
+              <div className="mt-3 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 text-xs font-semibold">
+                {profileError}
+              </div>
+            )}
+
+            <form onSubmit={handleUpdateProfile} className="mt-4 space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-1.5">
+                    Full Name
+                  </label>
+                  <input
+                    required
+                    value={fullName}
+                    onChange={e => setFullName(e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#0B1A5C]/20 bg-[#F5F7FF] text-sm text-[#0B0F14] focus:bg-white focus:border-[#2F5BFF] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-1.5">
+                    Roll Number
+                  </label>
+                  <input
+                    required
+                    value={rollNo}
+                    onChange={e => setRollNo(e.target.value)}
+                    className="font-mono-tag w-full px-3.5 py-2.5 rounded-xl border border-[#0B1A5C]/20 bg-[#F5F7FF] text-sm text-[#0B0F14] uppercase focus:bg-white focus:border-[#2F5BFF] focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div>
+                  <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-1.5">
+                    Campus
+                  </label>
+                  <select
+                    value={campus}
+                    onChange={e => setCampus(e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#0B1A5C]/20 bg-white text-sm text-[#0B0F14] focus:border-[#2F5BFF] focus:outline-none"
+                  >
+                    {CAMPUS_OPTIONS.map(c => (
+                      <option key={c} value={c}>{c}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-1.5">
+                    Program
+                  </label>
+                  <select
+                    value={program}
+                    onChange={e => setProgram(e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#0B1A5C]/20 bg-white text-sm text-[#0B0F14] focus:border-[#2F5BFF] focus:outline-none"
+                  >
+                    {PROGRAM_OPTIONS.map(p => (
+                      <option key={p} value={p}>{p}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-1.5">
+                    Stay Type
+                  </label>
+                  <select
+                    value={residenceType}
+                    onChange={e => setResidenceType(e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#0B1A5C]/20 bg-white text-sm text-[#0B0F14] focus:border-[#2F5BFF] focus:outline-none"
+                  >
+                    {RESIDENCE_OPTIONS.map(r => (
+                      <option key={r} value={r}>{r}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-1.5">
+                    Year of Study
+                  </label>
+                  <select
+                    value={year}
+                    onChange={e => setYear(e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#0B1A5C]/20 bg-white text-sm text-[#0B0F14] focus:border-[#2F5BFF] focus:outline-none"
+                  >
+                    <option value={1}>1st Year</option>
+                    <option value={2}>2nd Year</option>
+                    <option value={3}>3rd Year</option>
+                    <option value={4}>4th Year</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-1.5">
+                    Branch
+                  </label>
+                  <select
+                    value={branch}
+                    onChange={e => setBranch(e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#0B1A5C]/20 bg-white text-sm text-[#0B0F14] focus:border-[#2F5BFF] focus:outline-none"
+                  >
+                    {BRANCH_OPTIONS.map(b => (
+                      <option key={b} value={b}>{b}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-2">
+                  Your Skills
+                </label>
+                <div className="flex flex-wrap gap-2">
+                  {SKILL_OPTIONS.map(skill => {
+                    const active = skills.includes(skill)
+                    return (
+                      <button
+                        type="button"
+                        key={skill}
+                        onClick={() => toggleSkill(skill)}
+                        className={`px-3.5 py-1.5 rounded-full text-xs font-bold border transition cursor-pointer ${
+                          active
+                            ? 'bg-[#D4F53C] text-[#0B0F14] border-[#0B0F14]'
+                            : 'bg-[#F5F7FF] text-[#0B1A5C] border-[#0B1A5C]/15 hover:border-[#2F5BFF]'
+                        }`}
+                      >
+                        {skill}
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+
+              <div className="flex gap-2 justify-end pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingProfile(false)}
+                  className="px-4 py-2 text-xs font-bold text-[#0B1A5C] hover:bg-[#EEF2FF] rounded-full transition cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingProfile}
+                  className="px-5 py-2 text-xs font-extrabold bg-linear-to-r from-[#0B1A5C] to-[#2F5BFF] text-white rounded-full transition cursor-pointer disabled:opacity-60"
+                >
+                  {savingProfile ? 'Saving...' : 'Save Changes'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
