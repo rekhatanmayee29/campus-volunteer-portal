@@ -474,7 +474,7 @@ export default function App() {
             <span className="w-7 h-7 rounded-full bg-[#D4F53C] text-[#0B0F14] flex items-center justify-center">
               <Sparkles className="w-4 h-4" />
             </span>
-            <span>CampusCrew<span className="text-[#2F5BFF]">.</span></span>
+            <span>KIET's Volunteer Hub<span className="text-[#2F5BFF]">.</span></span>
           </div>
 
           <div className="flex items-center gap-2.5 sm:gap-3">
