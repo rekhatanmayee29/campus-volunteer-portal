@@ -5,6 +5,7 @@ export default function AuthView() {
   const [mode, setMode] = useState('login') // 'login' | 'signup'
   const [fullName, setFullName] = useState('')
   const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
   const [loading, setLoading] = useState(false)
   const [message, setMessage] = useState('')
   const [errorMsg, setErrorMsg] = useState('')
@@ -13,6 +14,7 @@ export default function AuthView() {
 
   function switchMode(nextMode) {
     setMode(nextMode)
+    setPassword('')
     setMessage('')
     setErrorMsg('')
   }
@@ -26,19 +28,32 @@ export default function AuthView() {
     const cleanEmail = email.trim()
     const cleanName = fullName.trim()
 
-    const { error } = await supabase.auth.signInWithOtp({
-      email: cleanEmail,
-      options: {
-        shouldCreateUser: true,
-        emailRedirectTo: window.location.origin,
-        data: cleanName ? { full_name: cleanName } : undefined,
-      },
-    })
+    if (isSignup) {
+      const { data, error } = await supabase.auth.signUp({
+        email: cleanEmail,
+        password,
+        options: {
+          emailRedirectTo: window.location.origin,
+          data: cleanName ? { full_name: cleanName } : undefined,
+        },
+      })
 
-    if (error) {
-      setErrorMsg(error.message)
+      if (error) {
+        setErrorMsg(error.message)
+      } else if (data?.session) {
+        setMessage('Account created. Signing you in...')
+      } else {
+        setMessage('Account created. You can now switch to Sign In.')
+      }
     } else {
-      setMessage('Check your college email for the sign-in link or code.')
+      const { error } = await supabase.auth.signInWithPassword({
+        email: cleanEmail,
+        password,
+      })
+
+      if (error) {
+        setErrorMsg(error.message)
+      }
     }
 
     setLoading(false)
@@ -173,12 +188,37 @@ export default function AuthView() {
             </label>
           </div>
 
+          <div className="relative">
+            <input
+              id="cc-password"
+              type="password"
+              required
+              minLength={6}
+              placeholder="Password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              className="peer w-full pt-4.5 pb-2 px-3.5 rounded-2xl border border-[#0B1A5C]/15 bg-[#F5F7FF] text-sm font-medium text-[#0B0F14] placeholder-transparent focus:bg-white focus:border-[#2F5BFF] focus:outline-none focus:ring-4 focus:ring-[#2F5BFF]/15 transition"
+            />
+            <label
+              htmlFor="cc-password"
+              className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-sm font-medium text-[#0B1A5C]/65 transition-all peer-focus:top-2.5 peer-focus:translate-y-0 peer-focus:text-[10px] peer-focus:font-bold peer-focus:uppercase peer-focus:tracking-wider peer-focus:text-[#2F5BFF] peer-not-placeholder-shown:top-2.5 peer-not-placeholder-shown:translate-y-0 peer-not-placeholder-shown:text-[10px] peer-not-placeholder-shown:font-bold peer-not-placeholder-shown:uppercase peer-not-placeholder-shown:tracking-wider peer-not-placeholder-shown:text-[#2F5BFF]"
+            >
+              Password
+            </label>
+          </div>
+
           <button
             type="submit"
             disabled={loading}
             className="w-full py-3 px-5 rounded-full bg-linear-to-r from-[#0B1A5C] to-[#2F5BFF] text-white text-sm font-extrabold shadow-[0_8px_20px_rgba(47,91,255,0.24)] hover:brightness-105 active:scale-[0.99] disabled:opacity-60 transition cursor-pointer"
           >
-            {loading ? 'Sending link...' : isSignup ? 'Send Sign-Up Link' : 'Send Sign-In Link'}
+            {loading
+              ? isSignup
+                ? 'Creating account...'
+                : 'Signing in...'
+              : isSignup
+                ? 'Create Account'
+                : 'Sign In'}
           </button>
         </form>
 
