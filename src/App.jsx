@@ -114,13 +114,24 @@ function createEmptyMember(defaultBranch = 'AI & DS', defaultYear = 2) {
   }
 }
 
-function generateSlotNumber() {
-  const rand = Math.floor(1000 + Math.random() * 9000)
-  const suffix =
-    typeof crypto !== 'undefined' && crypto.randomUUID
-      ? crypto.randomUUID().slice(0, 3).toUpperCase()
-      : String(Date.now()).slice(-3)
-  return `RNG-${rand}-${suffix}`
+async function generateSlotNumber(mode = 'solo', offset = 0) {
+  const suffix = mode === 'team' ? '01T' : '01S'
+  const { data } = await supabase
+    .from('rangoli_slots')
+    .select('slot_id')
+    .eq('registration_mode', mode)
+
+  let maxNum = 0
+  for (const row of data || []) {
+    const match = String(row.slot_id || '').match(/^RNG-(\d{1,3})-(?:01T|01S)$/i)
+    if (match) {
+      maxNum = Math.max(maxNum, Number(match[1]))
+    }
+  }
+
+  const candidate = maxNum + 1 + offset
+  const padded = candidate > 999 ? String((candidate % 999) || 1).padStart(3, '0') : String(candidate).padStart(3, '0')
+  return `RNG-${padded}-${suffix}`
 }
 
 export default function App() {
@@ -350,7 +361,6 @@ export default function App() {
 
   function checkEligibility(role) {
     if (!isProfileComplete(profile)) return { eligible: false, reason: 'Complete profile first' }
-    // Rangoli is open independently to anyone who completed their profile
     if (isRangoliRole(role)) return { eligible: true, reason: '' }
     if (role.allowed_years?.length && !role.allowed_years.includes(profile.year)) {
       return { eligible: false, reason: `Open only to Year ${role.allowed_years.join(', ')}` }
@@ -394,8 +404,8 @@ export default function App() {
   }
 
   async function saveRangoliSlotIndependent(cleanedMembers, pitch) {
-    for (let attempt = 0; attempt < 5; attempt += 1) {
-      const candidateSlot = generateSlotNumber()
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      const candidateSlot = await generateSlotNumber(registrationMode, attempt)
       const { error } = await supabase.from('rangoli_slots').insert({
         slot_id: candidateSlot,
         user_id: profile.id,
@@ -417,7 +427,7 @@ export default function App() {
     throw new Error('Could not assign a unique Rangoli slot number. Please try again.')
   }
 
-  async function attachUniqueSlotAndTeamDetails(roleId, userId, isRangoli, cleanedMembers) {
+  async function attachUniqueSlotAndTeamDetails(roleId, userId, isRangoli, cleanedMembers, slotNumber) {
     const payloadBase = {
       registration_mode: isRangoli ? registrationMode : 'solo',
       team_name: isRangoli && registrationMode === 'team' ? teamName.trim() : null,
@@ -433,19 +443,14 @@ export default function App() {
       return ''
     }
 
-    for (let attempt = 0; attempt < 5; attempt += 1) {
-      const candidateSlot = generateSlotNumber()
-      const { error } = await supabase
-        .from('applications')
-        .update({ ...payloadBase, slot_number: candidateSlot })
-        .eq('role_id', roleId)
-        .eq('user_id', userId)
+    const { error } = await supabase
+      .from('applications')
+      .update({ ...payloadBase, slot_number: slotNumber })
+      .eq('role_id', roleId)
+      .eq('user_id', userId)
 
-      if (!error) return candidateSlot
-      if (error.code !== '23505') throw error
-    }
-
-    throw new Error('Could not assign a unique slot number. Please try again.')
+    if (error && error.code !== '23505') throw error
+    return slotNumber
   }
 
   async function handleApplySubmit(e) {
@@ -485,7 +490,6 @@ export default function App() {
       if (isRangoli) {
         const slotNumber = await saveRangoliSlotIndependent(cleanedMembers, pitchNote.trim())
 
-        // Best-effort sync to applications if a Rangoli role exists in DB and user hasn't applied to it yet
         if (applyingRole.id !== 'rangoli-direct' && !appliedRoleIds.has(applyingRole.id)) {
           const { error: rpcErr } = await supabase.rpc('apply_for_role', {
             p_role_id: applyingRole.id,
@@ -493,7 +497,7 @@ export default function App() {
             p_pitch: pitchNote.trim(),
           })
           if (!rpcErr) {
-            await attachUniqueSlotAndTeamDetails(applyingRole.id, profile.id, true, cleanedMembers)
+            await attachUniqueSlotAndTeamDetails(applyingRole.id, profile.id, true, cleanedMembers, slotNumber)
           }
         }
 
@@ -519,7 +523,7 @@ export default function App() {
         return
       }
 
-      await attachUniqueSlotAndTeamDetails(applyingRole.id, profile.id, false, [])
+      await attachUniqueSlotAndTeamDetails(applyingRole.id, profile.id, false, [], '')
       setSubmitting(false)
       await refreshDashboardData(profile.id)
 
@@ -977,7 +981,7 @@ export default function App() {
                     <div>
                       <h2 className="text-lg font-extrabold">Book Rangoli Slot</h2>
                       <p className="text-xs mt-0.5 text-[#0B1A5C]/70">
-                        8th Jan 2027 • Open to everyone (Solo or Team) with unique slot ID
+                        8th Jan 2027 • Open to everyone (Solo: RNG-001-01S, Team: RNG-001-01T)
                       </p>
                     </div>
                   </button>
@@ -1192,7 +1196,7 @@ export default function App() {
                     </h3>
                     <p className="text-xs text-[#0B1A5C]/70 mt-0.5">
                       {isRangoliRole(applyingRole) || applyingRole.id === 'rangoli-direct'
-                        ? '8th Jan 2027 • Independent registration (Solo or Team)'
+                        ? '8th Jan 2027 • Independent registration (Solo: RNG-001-01S, Team: RNG-001-01T)'
                         : `${profile.full_name} • ${profile.roll_no}`}
                     </p>
                   </div>
@@ -1224,7 +1228,7 @@ export default function App() {
                               : 'bg-[#F5F7FF] text-[#0B1A5C] border-[#0B1A5C]/15'
                           }`}
                         >
-                          Solo Entry
+                          Solo Entry (01S)
                         </button>
                         <button
                           type="button"
@@ -1236,7 +1240,7 @@ export default function App() {
                           }`}
                         >
                           <Users className="w-3.5 h-3.5" />
-                          Team Entry
+                          Team Entry (01T)
                         </button>
                       </div>
 
