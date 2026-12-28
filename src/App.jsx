@@ -114,24 +114,22 @@ function createEmptyMember(defaultBranch = 'AI & DS', defaultYear = 2) {
   }
 }
 
-async function generateSlotNumber(mode = 'solo', offset = 0) {
-  const suffix = mode === 'team' ? '01T' : '01S'
+async function generateSlotNumber(offset = 0) {
   const { data } = await supabase
     .from('rangoli_slots')
     .select('slot_id')
-    .eq('registration_mode', mode)
 
   let maxNum = 0
   for (const row of data || []) {
-    const match = String(row.slot_id || '').match(/^RNG-(\d{1,3})-(?:01T|01S)$/i)
+    const match = String(row.slot_id || '').match(/(\d{1,3})$/)
     if (match) {
       maxNum = Math.max(maxNum, Number(match[1]))
     }
   }
 
   const candidate = maxNum + 1 + offset
-  const padded = candidate > 999 ? String((candidate % 999) || 1).padStart(3, '0') : String(candidate).padStart(3, '0')
-  return `RNG-${padded}-${suffix}`
+  const nextNum = candidate > 999 ? (candidate % 999) || 1 : candidate
+  return String(nextNum).padStart(3, '0')
 }
 
 export default function App() {
@@ -405,7 +403,7 @@ export default function App() {
 
   async function saveRangoliSlotIndependent(cleanedMembers, pitch) {
     for (let attempt = 0; attempt < 8; attempt += 1) {
-      const candidateSlot = await generateSlotNumber(registrationMode, attempt)
+      const candidateSlot = await generateSlotNumber(attempt)
       const { error } = await supabase.from('rangoli_slots').insert({
         slot_id: candidateSlot,
         user_id: profile.id,
@@ -981,7 +979,7 @@ export default function App() {
                     <div>
                       <h2 className="text-lg font-extrabold">Book Rangoli Slot</h2>
                       <p className="text-xs mt-0.5 text-[#0B1A5C]/70">
-                        8th Jan 2027 • Open to everyone (Solo: RNG-001-01S, Team: RNG-001-01T)
+                        8th Jan 2027 • Open to everyone (Solo or Team • 3-digit slot ID)
                       </p>
                     </div>
                   </button>
@@ -1168,7 +1166,7 @@ export default function App() {
                 </p>
                 <div className="rounded-2xl bg-[#EEF2FF] border border-[#2F5BFF]/20 py-3 px-4">
                   <p className="text-[11px] font-bold uppercase tracking-wider text-[#0B1A5C]/70">
-                    Unique Slot Number
+                    Slot Number
                   </p>
                   <p className="font-mono-tag text-2xl font-extrabold text-[#0B1A5C] mt-0.5">
                     {bookedSlotNumber}
@@ -1196,7 +1194,7 @@ export default function App() {
                     </h3>
                     <p className="text-xs text-[#0B1A5C]/70 mt-0.5">
                       {isRangoliRole(applyingRole) || applyingRole.id === 'rangoli-direct'
-                        ? '8th Jan 2027 • Independent registration (Solo: RNG-001-01S, Team: RNG-001-01T)'
+                        ? '8th Jan 2027 • Independent registration (Solo or Team • 3-digit slot ID)'
                         : `${profile.full_name} • ${profile.roll_no}`}
                     </p>
                   </div>
@@ -1228,7 +1226,7 @@ export default function App() {
                               : 'bg-[#F5F7FF] text-[#0B1A5C] border-[#0B1A5C]/15'
                           }`}
                         >
-                          Solo Entry (01S)
+                          Solo Entry
                         </button>
                         <button
                           type="button"
@@ -1240,7 +1238,7 @@ export default function App() {
                           }`}
                         >
                           <Users className="w-3.5 h-3.5" />
-                          Team Entry (01T)
+                          Team Entry
                         </button>
                       </div>
 
