@@ -41,16 +41,22 @@ function cleanRoleTitle(roleName = '') {
   if (/boundary\s*decor/i.test(cleaned)) {
     return 'Bommalu Koluvu'
   }
+  if (/fashion\s*show/i.test(cleaned)) {
+    return 'Traditional Walk'
+  }
   return cleaned
 }
 
 function getRoleTrack(role) {
   const title = cleanRoleTitle(role?.role_name || '').toLowerCase()
-  const desc = String(role?.description || '').toLowerCase()
 
-  const isCommittee = COMMITTEE_KEYWORDS.some(
-    keyword => title.includes(keyword) || desc.includes(keyword)
-  )
+  // Always force cultural/stage acts into "Perform"
+  if (/(traditional\s*walk|fashion\s*show|dramatics|drama|skit|dance|music|kolattam)/.test(title)) {
+    return 'perform'
+  }
+
+  // Strictly match committee keywords against the role title only
+  const isCommittee = COMMITTEE_KEYWORDS.some(keyword => title.includes(keyword))
 
   return isCommittee ? 'committee' : 'perform'
 }
@@ -682,7 +688,7 @@ export default function App() {
                           selectedTrack === 'perform' ? 'text-white/80' : 'text-[#0B1A5C]/70'
                         }`}
                       >
-                        Dance, Kolattam, Traditional Walk &amp; Cultural Acts
+                        Dance, Kolattam, Dramatics, Traditional Walk &amp; Cultural Acts
                       </p>
                     </div>
                   </button>
@@ -694,7 +700,7 @@ export default function App() {
                     {!hasVisibleRoles ? (
                       <div className="bg-white rounded-3xl border border-dashed border-[#0B1A5C]/25 p-10 text-center">
                         <p className="font-bold text-[#0B0F14]">
-                          No {selectedTrack === 'perform' ? 'dance / performer' : 'committee'} roles open right now.
+                          No {selectedTrack === 'perform' ? 'performer' : 'committee'} roles open right now.
                         </p>
                       </div>
                     ) : (
