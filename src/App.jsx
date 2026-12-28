@@ -10,6 +10,20 @@ const CAMPUS_OPTIONS = ['KIET', 'KIET+', 'KIEW']
 const RESIDENCE_OPTIONS = ['Hosteler', 'Dayscholar']
 const PROGRAM_OPTIONS = ['Diploma', 'B.Tech', 'MBA', 'MCA', 'M.Tech']
 
+const COMMITTEE_KEYWORDS = [
+  'logistics',
+  'stage decor',
+  'entrance decor',
+  'stalls',
+  'hospitality',
+  'discipline',
+  'hut decor',
+  'bommalu koluvu',
+  'boundary decor',
+  'photo booth',
+  'photo booths',
+]
+
 const APP_STATUS_BADGE = {
   applied: 'bg-[#EEF2FF] text-[#0B1A5C] border-[#2F5BFF]/20',
   shortlisted: 'bg-[#2F5BFF]/12 text-[#2F5BFF] border-[#2F5BFF]/30',
@@ -19,24 +33,26 @@ const APP_STATUS_BADGE = {
 }
 
 function cleanRoleTitle(roleName = '') {
-  return (
+  const cleaned =
     String(roleName)
       .replace(/^\s*(?:[A-Z]{2,6}(?:_[A-Z0-9]+)*)\s*[·•\-–—:]+\s*/i, '')
       .trim() || roleName
-  )
+
+  if (/boundary\s*decor/i.test(cleaned)) {
+    return 'Bommalu Koluvu'
+  }
+  return cleaned
 }
 
 function getRoleTrack(role) {
-  const hay = `${role?.role_name || ''} ${role?.description || ''} ${role?.track || ''} ${role?.category || ''} ${role?.role_type || ''}`.toLowerCase()
+  const title = cleanRoleTitle(role?.role_name || '').toLowerCase()
+  const desc = String(role?.description || '').toLowerCase()
 
-  // Cultural / stage acts strictly belong in "Perform"
-  if (
-    /\b(dnc|dance|dancer|choreo|choreograph|kolattam|tappetagullu|dappu|music|mus|concert|sing|singer|vocal|instrument|band|skit|drama|theatre|mime|act|acting|anchor|anchoring|emcee|host|traditional\s*walk|flashmob|solo|duet|group\s*act|cultural|perform|performance|performer|artist|south\s*indian|western|classical|folk|formation|formations)\b/.test(hay)
-  ) {
-    return 'perform'
-  }
+  const isCommittee = COMMITTEE_KEYWORDS.some(
+    keyword => title.includes(keyword) || desc.includes(keyword)
+  )
 
-  return 'committee'
+  return isCommittee ? 'committee' : 'perform'
 }
 
 function normalizePhone(raw) {
@@ -636,7 +652,7 @@ export default function App() {
                           selectedTrack === 'committee' ? 'text-white/80' : 'text-[#0B1A5C]/70'
                         }`}
                       >
-                        Decoration, Stalls, Hospitality, Discipline, PR &amp; Logistics
+                        Logistics, Stage/Entrance/Hut Decor, Stalls, Hospitality, Discipline, Bommalu Koluvu &amp; Photo Booths
                       </p>
                     </div>
                   </button>
@@ -666,7 +682,7 @@ export default function App() {
                           selectedTrack === 'perform' ? 'text-white/80' : 'text-[#0B1A5C]/70'
                         }`}
                       >
-                        Dance, Music, Kolattam, Traditional Walk &amp; Cultural Acts
+                        Dance, Kolattam, Traditional Walk &amp; Cultural Acts
                       </p>
                     </div>
                   </button>
@@ -678,7 +694,7 @@ export default function App() {
                     {!hasVisibleRoles ? (
                       <div className="bg-white rounded-3xl border border-dashed border-[#0B1A5C]/25 p-10 text-center">
                         <p className="font-bold text-[#0B0F14]">
-                          No {selectedTrack === 'perform' ? 'performer' : 'committee'} roles open right now.
+                          No {selectedTrack === 'perform' ? 'dance / performer' : 'committee'} roles open right now.
                         </p>
                       </div>
                     ) : (
@@ -707,7 +723,9 @@ export default function App() {
 
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                               {visibleRoles.map(role => {
-                                const spotsLeft = Math.max(0, role.max_vacancies - role.filled_count)
+                                const title = cleanRoleTitle(role.role_name)
+                                const effectiveMax = /bommalu\s*koluvu/i.test(title) ? 4 : role.max_vacancies
+                                const spotsLeft = Math.max(0, effectiveMax - role.filled_count)
                                 const isFull = spotsLeft === 0
                                 const alreadyApplied = appliedRoleIds.has(role.id)
                                 const { eligible, reason } = checkEligibility(role)
@@ -719,9 +737,7 @@ export default function App() {
                                   >
                                     <div>
                                       <div className="flex items-start justify-between gap-2">
-                                        <h3 className="font-bold text-base text-[#0B0F14]">
-                                          {cleanRoleTitle(role.role_name)}
-                                        </h3>
+                                        <h3 className="font-bold text-base text-[#0B0F14]">{title}</h3>
                                         <span
                                           className={`text-xs font-bold px-2.5 py-1 rounded-full shrink-0 ${
                                             isFull
@@ -730,7 +746,7 @@ export default function App() {
                                           }`}
                                         >
                                           <Users className="w-3 h-3 inline mr-1" />
-                                          {isFull ? 'Waitlist Open' : `${spotsLeft} of ${role.max_vacancies} left`}
+                                          {isFull ? 'Waitlist Open' : `${spotsLeft} of ${effectiveMax} left`}
                                         </span>
                                       </div>
                                       <p className="text-[#0B1A5C]/75 text-sm mt-2">{role.description}</p>
