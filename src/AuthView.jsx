@@ -5,8 +5,6 @@ export default function AuthView() {
   const [mode, setMode] = useState('login') // 'login' | 'signup'
   const [fullName, setFullName] = useState('')
   const [email, setEmail] = useState('')
-  const [password, setPassword] = useState('')
-  const [rememberMe, setRememberMe] = useState(true)
   const [loading, setLoading] = useState(false)
   const [message, setMessage] = useState('')
   const [errorMsg, setErrorMsg] = useState('')
@@ -26,32 +24,21 @@ export default function AuthView() {
     setErrorMsg('')
 
     const cleanEmail = email.trim()
+    const cleanName = fullName.trim()
 
-    if (isSignup) {
-      const { error } = await supabase.auth.signUp({
-        email: cleanEmail,
-        password,
-        options: {
-          data: {
-            full_name: fullName.trim(),
-          },
-        },
-      })
+    const { error } = await supabase.auth.signInWithOtp({
+      email: cleanEmail,
+      options: {
+        shouldCreateUser: true,
+        emailRedirectTo: window.location.origin,
+        data: cleanName ? { full_name: cleanName } : undefined,
+      },
+    })
 
-      if (error) {
-        setErrorMsg(error.message)
-      } else {
-        setMessage('Account created! Check your inbox to confirm your email if verification is enabled, then sign in.')
-      }
+    if (error) {
+      setErrorMsg(error.message)
     } else {
-      const { error } = await supabase.auth.signInWithPassword({
-        email: cleanEmail,
-        password,
-      })
-
-      if (error) {
-        setErrorMsg(error.message)
-      }
+      setMessage('Check your college email for the sign-in link or code.')
     }
 
     setLoading(false)
@@ -72,30 +59,6 @@ export default function AuthView() {
     if (error) {
       setErrorMsg(error.message)
       setLoading(false)
-    }
-  }
-
-  async function handleForgotPassword(e) {
-    e.preventDefault()
-    setErrorMsg('')
-    setMessage('')
-
-    const cleanEmail = email.trim()
-    if (!cleanEmail) {
-      setErrorMsg('Enter your college email first so we can send a reset link.')
-      return
-    }
-
-    setLoading(true)
-    const { error } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
-      redirectTo: window.location.origin,
-    })
-    setLoading(false)
-
-    if (error) {
-      setErrorMsg(error.message)
-    } else {
-      setMessage('Password reset link sent to your email.')
     }
   }
 
@@ -125,7 +88,6 @@ export default function AuthView() {
           </p>
         </div>
 
-        {/* Sliding Login / Create Account Toggle */}
         <div
           role="tablist"
           aria-label="Authentication mode"
@@ -211,51 +173,12 @@ export default function AuthView() {
             </label>
           </div>
 
-          <div className="relative">
-            <input
-              id="cc-password"
-              type="password"
-              required
-              placeholder="Password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              className="peer w-full pt-4.5 pb-2 px-3.5 rounded-2xl border border-[#0B1A5C]/15 bg-[#F5F7FF] text-sm font-medium text-[#0B0F14] placeholder-transparent focus:bg-white focus:border-[#2F5BFF] focus:outline-none focus:ring-4 focus:ring-[#2F5BFF]/15 transition"
-            />
-            <label
-              htmlFor="cc-password"
-              className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-sm font-medium text-[#0B1A5C]/65 transition-all peer-focus:top-2.5 peer-focus:translate-y-0 peer-focus:text-[10px] peer-focus:font-bold peer-focus:uppercase peer-focus:tracking-wider peer-focus:text-[#2F5BFF] peer-not-placeholder-shown:top-2.5 peer-not-placeholder-shown:translate-y-0 peer-not-placeholder-shown:text-[10px] peer-not-placeholder-shown:font-bold peer-not-placeholder-shown:uppercase peer-not-placeholder-shown:tracking-wider peer-not-placeholder-shown:text-[#2F5BFF]"
-            >
-              Password
-            </label>
-          </div>
-
-          <div className="flex items-center justify-between text-xs text-[#0B1A5C] pt-0.5 pb-1">
-            <label className="inline-flex items-center gap-2 font-medium cursor-pointer">
-              <input
-                type="checkbox"
-                checked={rememberMe}
-                onChange={(e) => setRememberMe(e.target.checked)}
-                className="w-4 h-4 accent-[#2F5BFF] rounded"
-              />
-              Remember me
-            </label>
-            {!isSignup && (
-              <button
-                type="button"
-                onClick={handleForgotPassword}
-                className="font-bold text-[#2F5BFF] hover:underline cursor-pointer"
-              >
-                Forgot password?
-              </button>
-            )}
-          </div>
-
           <button
             type="submit"
             disabled={loading}
             className="w-full py-3 px-5 rounded-full bg-linear-to-r from-[#0B1A5C] to-[#2F5BFF] text-white text-sm font-extrabold shadow-[0_8px_20px_rgba(47,91,255,0.24)] hover:brightness-105 active:scale-[0.99] disabled:opacity-60 transition cursor-pointer"
           >
-            {loading ? 'Please wait...' : isSignup ? 'Create Account' : 'Sign In'}
+            {loading ? 'Sending link...' : isSignup ? 'Send Sign-Up Link' : 'Send Sign-In Link'}
           </button>
         </form>
 
