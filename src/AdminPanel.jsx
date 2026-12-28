@@ -54,19 +54,28 @@ function getAppTrack(app) {
   return getRoleTrackFromName(app?.volunteer_roles?.role_name || '')
 }
 
-function summarizeRoles(roles) {
-  return roles.reduce(
-    (acc, r) => {
-      const total = Number(r.total_seats) || 0
-      const filled = Number(r.filled_seats) || 0
-      const left = Math.max(0, total - filled)
-      acc.total += total
-      acc.filled += filled
-      acc.left += left
-      return acc
-    },
-    { total: 0, filled: 0, left: 0 }
-  )
+async function fetchAllApplications() {
+  const pageSize = 1000
+  let from = 0
+  const all = []
+
+  while (true) {
+    const { data, error } = await supabase
+      .from('applications')
+      .select(
+        '*, profiles(full_name, roll_no, phone, branch, year, campus), volunteer_roles(role_name, events(title, event_date))'
+      )
+      .order('applied_at', { ascending: false })
+      .range(from, from + pageSize - 1)
+
+    if (error) return { data: null, error }
+    const batch = data || []
+    all.push(...batch)
+    if (batch.length < pageSize) break
+    from += pageSize
+  }
+
+  return { data: all, error: null }
 }
 
 function csvCell(val) {
@@ -88,19 +97,19 @@ function downloadCsv(filename, headers, rows) {
 }
 
 export default function AdminPanel({ currentProfile, onDataChanged, rangoliCapacity = null }) {
-  const [adminTrack, setAdminTrack] = useState('committee') // 'committee' | 'perform' | 'rangoli'
+  const [adminTrack, setAdminTrack] = useState('committee')
   const [applications, setApplications] = useState([])
+  const [totalAppsDbCount, setTotalAppsDbCount] = useState(null)
   const [roles, setRoles] = useState([])
   const [events, setEvents] = useState([])
   const [rangoliSlots, setRangoliSlots] = useState([])
   const [searchQuery, setSearchQuery] = useState('')
-  const [modeFilter, setModeFilter] = useState('all') // 'all' | 'solo' | 'team'
+  const [modeFilter, setModeFilter] = useState('all')
   const [loading, setLoading] = useState(true)
   const [errorMsg, setErrorMsg] = useState('')
   const [toastMsg, setToastMsg] = useState('')
   const [updatingId, setUpdatingId] = useState('')
 
-  // Add Event & Add Volunteer Role modals
   const [showEventModal, setShowEventModal] = useState(false)
   const [showRoleModal, setShowRoleModal] = useState(false)
   const [savingManage, setSavingManage] = useState(false)
@@ -120,28 +129,22 @@ export default function AdminPanel({ currentProfile, onDataChanged, rangoliCapac
     setLoading(true)
     setErrorMsg('')
 
-    const [appsRes, rolesRes, eventsRes, slotsRes] = await Promise.all([
-      supabase
-        .from('applications')
-        .select('*, profiles(full_name, roll_no, phone, branch, year, campus), volunteer_roles(role_name, events(title, event_date))')
-        .order('applied_at', { ascending: false }),
-      supabase
-        .from('volunteer_roles')
-        .select('id, role_name, total_seats, filled_seats, event_id'),
-      supabase
-        .from('events')
-        .select('id, title, event_date')
-        .order('event_date', { ascending: true }),
-      supabase
-        .from('rangoli_slots')
-        .select('*')
-        .order('created_at', { ascending: false }),
+    const [appsRes, countRes, rolesRes, eventsRes, slotsRes] = await Promise.all([
+      fetchAllApplications(),
+      supabase.from('applications').select('*', { count: 'exact', head: true }),
+      supabase.from('volunteer_roles').select('*'),
+      supabase.from('events').select('id, title, event_date').order('event_date', { ascending: true }),
+      supabase.from('rangoli_slots').select('*').order('created_at', { ascending: false }),
     ])
 
     const errors = []
 
     if (appsRes.error) errors.push(`applications: ${appsRes.error.message}`)
     else setApplications(appsRes.data || [])
+
+    if (!countRes.error && typeof countRes.count === 'number') {
+      setTotalAppsDbCount(countRes.count)
+    }
 
     if (rolesRes.error) errors.push(`volunteer_roles: ${rolesRes.error.message}`)
     else setRoles(rolesRes.data || [])
@@ -166,6 +169,16 @@ export default function AdminPanel({ currentProfile, onDataChanged, rangoliCapac
     fetchAdminData()
   }, [])
 
+  const appsByRoleId = useMemo(() => {
+    return applications.reduce((acc, app) => {
+      if (!acc[app.role_id]) acc[app.role_id] = { total: 0, selected: 0, active: 0 }
+      acc[app.role_id].total += 1
+      if (app.status === 'selected') acc[app.role_id].selected += 1
+      if (app.status !== 'rejected' && app.status !== 'waitlisted') acc[app.role_id].active += 1
+      return acc
+    }, {})
+  }, [applications])
+
   const committeeApps = useMemo(
     () => applications.filter(app => getAppTrack(app) === 'committee'),
     [applications]
@@ -186,8 +199,23 @@ export default function AdminPanel({ currentProfile, onDataChanged, rangoliCapac
     [roles]
   )
 
-  const committeeSeatStats = useMemo(() => summarizeRoles(committeeRoles), [committeeRoles])
-  const performSeatStats = useMemo(() => summarizeRoles(performRoles), [performRoles])
+  function computeTrackSeatStats(trackRoles) {
+    return trackRoles.reduce(
+      (acc, r) => {
+        const total = Number(r.total_seats) || 0
+        const stats = appsByRoleId[r.id] || { total: 0, selected: 0, active: 0 }
+        const filled = stats.selected > 0 ? stats.selected : stats.active
+        acc.total += total
+        acc.filled += filled
+        acc.left += Math.max(0, total - filled)
+        return acc
+      },
+      { total: 0, filled: 0, left: 0 }
+    )
+  }
+
+  const committeeSeatStats = useMemo(() => computeTrackSeatStats(committeeRoles), [committeeRoles, appsByRoleId])
+  const performSeatStats = useMemo(() => computeTrackSeatStats(performRoles), [performRoles, appsByRoleId])
 
   const committeeSelectedCount = useMemo(
     () => committeeApps.filter(a => a.status === 'selected').length,
@@ -214,29 +242,21 @@ export default function AdminPanel({ currentProfile, onDataChanged, rangoliCapac
 
   const roleBreakdown = useMemo(() => {
     const targetRoles = adminTrack === 'committee' ? committeeRoles : performRoles
-    const countsByRoleId = applications.reduce((acc, app) => {
-      if (!acc[app.role_id]) acc[app.role_id] = { total: 0, selected: 0 }
-      acc[app.role_id].total += 1
-      if (app.status === 'selected') acc[app.role_id].selected += 1
-      return acc
-    }, {})
-
     return targetRoles.map(role => {
       const total = Number(role.total_seats) || 0
-      const filled = Number(role.filled_seats) || 0
-      const left = Math.max(0, total - filled)
-      const appStats = countsByRoleId[role.id] || { total: 0, selected: 0 }
+      const stats = appsByRoleId[role.id] || { total: 0, selected: 0, active: 0 }
+      const filled = stats.selected > 0 ? stats.selected : stats.active
       return {
         ...role,
         title: cleanRoleTitle(role.role_name),
         total,
         filled,
-        left,
-        appsCount: appStats.total,
-        selectedCount: appStats.selected,
+        left: Math.max(0, total - filled),
+        appsCount: stats.total,
+        selectedCount: stats.selected,
       }
     })
-  }, [adminTrack, committeeRoles, performRoles, applications])
+  }, [adminTrack, committeeRoles, performRoles, appsByRoleId])
 
   const filteredApps = useMemo(() => {
     const base = adminTrack === 'committee' ? committeeApps : performApps
@@ -394,7 +414,6 @@ export default function AdminPanel({ currentProfile, onDataChanged, rangoliCapac
       event_id: roleEventId,
       role_name: formattedName,
       total_seats: Number(roleSeats) || 10,
-      filled_seats: 0,
       shift_time: roleShift.trim() || null,
       description: roleDescription.trim() || null,
     })
@@ -436,7 +455,7 @@ export default function AdminPanel({ currentProfile, onDataChanged, rangoliCapac
         </button>
       </div>
 
-      {/* Action Toolbar: Add Event, Add Volunteer Role, Export CSV */}
+      {/* Action Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2 bg-white rounded-2xl border border-[#0B1A5C]/12 px-4 py-3">
         <div className="flex flex-wrap items-center gap-2">
           <button
@@ -459,6 +478,11 @@ export default function AdminPanel({ currentProfile, onDataChanged, rangoliCapac
             <Plus className="w-3.5 h-3.5" />
             Add Volunteer Role
           </button>
+          {typeof totalAppsDbCount === 'number' && totalAppsDbCount !== applications.length && (
+            <span className="text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 px-2.5 py-1 rounded-full">
+              Loaded {applications.length} of {totalAppsDbCount} DB rows
+            </span>
+          )}
         </div>
 
         <button
@@ -480,7 +504,7 @@ export default function AdminPanel({ currentProfile, onDataChanged, rangoliCapac
         </div>
       )}
 
-      {/* 3-Card Admin Selector (Matches Student View) */}
+      {/* 3-Card Admin Selector */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <button
           type="button"
@@ -504,15 +528,11 @@ export default function AdminPanel({ currentProfile, onDataChanged, rangoliCapac
             <div className="flex items-center gap-2">
               <h2 className="text-lg font-extrabold">Committee</h2>
               <span className="font-mono-tag text-xs font-bold px-2 py-0.5 rounded-full bg-[#D4F53C] text-[#0B0F14]">
-                {committeeSeatStats.total > 0
-                  ? `${committeeSeatStats.filled}/${committeeSeatStats.total}`
-                  : `${committeeSelectedCount} sel`}
+                {committeeSelectedCount} sel
               </span>
             </div>
             <p className={`text-xs mt-0.5 ${adminTrack === 'committee' ? 'text-white/80' : 'text-[#0B1A5C]/70'}`}>
-              {committeeSeatStats.total > 0
-                ? `${committeeSeatStats.left} left • ${committeeApps.length} applicants`
-                : `${committeeApps.length} applicants • ${committeeSelectedCount} selected`}
+              {committeeApps.length} applicants • {committeeSelectedCount} selected
             </p>
           </div>
         </button>
@@ -539,15 +559,11 @@ export default function AdminPanel({ currentProfile, onDataChanged, rangoliCapac
             <div className="flex items-center gap-2">
               <h2 className="text-lg font-extrabold">Perform</h2>
               <span className="font-mono-tag text-xs font-bold px-2 py-0.5 rounded-full bg-[#D4F53C] text-[#0B0F14]">
-                {performSeatStats.total > 0
-                  ? `${performSeatStats.filled}/${performSeatStats.total}`
-                  : `${performSelectedCount} sel`}
+                {performSelectedCount} sel
               </span>
             </div>
             <p className={`text-xs mt-0.5 ${adminTrack === 'perform' ? 'text-white/80' : 'text-[#0B1A5C]/70'}`}>
-              {performSeatStats.total > 0
-                ? `${performSeatStats.left} left • ${performApps.length} applicants`
-                : `${performApps.length} applicants • ${performSelectedCount} selected`}
+              {performApps.length} applicants • {performSelectedCount} selected
             </p>
           </div>
         </button>
@@ -604,7 +620,7 @@ export default function AdminPanel({ currentProfile, onDataChanged, rangoliCapac
           </div>
           <div className="bg-white rounded-2xl border border-[#0B1A5C]/12 p-4">
             <p className="text-[11px] font-bold uppercase text-[#0B1A5C]/65">Team Entries</p>
-            <p className="font-mono-tag text-xl font-extrabold text-[#0B1A5C] mt-0.5">
+            <p className="font-mono-tag text-xl font-extrabold text-[#0B0F14] mt-0.5">
               {rangoliStats.teamCount}
             </p>
           </div>
@@ -631,7 +647,7 @@ export default function AdminPanel({ currentProfile, onDataChanged, rangoliCapac
           </div>
           {roleBreakdown.length === 0 ? (
             <p className="text-xs text-[#0B1A5C]/70">
-              Role seat counts are unavailable from <code>volunteer_roles</code> right now (check RLS/Refresh). Applicant rows below are still loaded.
+              No roles found in <code>volunteer_roles</code>. Applicant rows below are still loaded.
             </p>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
