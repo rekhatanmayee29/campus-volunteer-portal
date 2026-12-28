@@ -3,7 +3,29 @@ import { supabase } from './supabaseClient'
 import AdminPanel from './AdminPanel'
 import AuthView from './AuthView'
 import { Lock, CheckCircle2, Users, Calendar, Briefcase, LogOut, Sparkles, Clock, ShieldCheck, Pencil } from 'lucide-react'
+const ROLE_TRACK_FILTERS = ['all', 'committee', 'perform']
 
+function cleanRoleTitle(roleName = '') {
+  return String(roleName)
+    .replace(/^\s*(?:[A-Z]{2,6}(?:_[A-Z0-9]+)*)\s*[·•\-–—:]+\s*/i, '')
+    .trim() || roleName
+}
+
+function getRoleTrack(role) {
+  const explicit = String(role?.track || role?.category || role?.role_type || '').toLowerCase()
+  if (explicit.includes('perform') || explicit.includes('stage') || explicit.includes('artist')) {
+    return 'perform'
+  }
+  if (explicit.includes('committee') || explicit.includes('volunteer') || explicit.includes('ops')) {
+    return 'committee'
+  }
+
+  const hay = `${role?.role_name || ''} ${role?.description || ''}`.toLowerCase()
+  if (/\b(dnc|dance|music|concert|choreograph|kolattam|sing|skit|drama|anchoring|perform)\b/.test(hay)) {
+    return 'perform'
+  }
+  return 'committee'
+}
 const SKILL_OPTIONS = ['Anchoring', 'Public Speaking', 'Canva / Design', 'Video Editing', 'Coding / Tech', 'Logistics & Crowd', 'Photography', 'Hospitality']
 const BRANCH_OPTIONS = ['CSE', 'AI & DS', 'CSM', 'CSC', 'CAI', 'CSD']
 const CAMPUS_OPTIONS = ['KIET', 'KIET+', 'KIEW']
