@@ -9,6 +9,10 @@ import {
   RefreshCw,
   Search,
   CheckCircle2,
+  Download,
+  Plus,
+  CalendarPlus,
+  X,
 } from 'lucide-react'
 
 const COMMITTEE_KEYWORDS = [
@@ -65,22 +69,58 @@ function summarizeRoles(roles) {
   )
 }
 
+function csvCell(val) {
+  const str = String(val ?? '')
+  return `"${str.replace(/"/g, '""')}"`
+}
+
+function downloadCsv(filename, headers, rows) {
+  const lines = [headers.map(csvCell).join(','), ...rows.map(r => r.map(csvCell).join(','))]
+  const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.setAttribute('download', filename)
+  document.body.appendChild(link)
+  link.click()
+  document.body.removeChild(link)
+  URL.revokeObjectURL(url)
+}
+
 export default function AdminPanel({ currentProfile, onDataChanged, rangoliCapacity = null }) {
   const [adminTrack, setAdminTrack] = useState('committee') // 'committee' | 'perform' | 'rangoli'
   const [applications, setApplications] = useState([])
   const [roles, setRoles] = useState([])
+  const [events, setEvents] = useState([])
   const [rangoliSlots, setRangoliSlots] = useState([])
   const [searchQuery, setSearchQuery] = useState('')
   const [modeFilter, setModeFilter] = useState('all') // 'all' | 'solo' | 'team'
   const [loading, setLoading] = useState(true)
   const [errorMsg, setErrorMsg] = useState('')
+  const [toastMsg, setToastMsg] = useState('')
   const [updatingId, setUpdatingId] = useState('')
+
+  // Add Event & Add Volunteer Role modals
+  const [showEventModal, setShowEventModal] = useState(false)
+  const [showRoleModal, setShowRoleModal] = useState(false)
+  const [savingManage, setSavingManage] = useState(false)
+
+  const [eventTitle, setEventTitle] = useState('')
+  const [eventDate, setEventDate] = useState('2027-01-08')
+  const [eventVenue, setEventVenue] = useState('KIET Campus')
+
+  const [roleEventId, setRoleEventId] = useState('')
+  const [roleName, setRoleName] = useState('')
+  const [roleTrack, setRoleTrack] = useState('committee')
+  const [roleSeats, setRoleSeats] = useState(20)
+  const [roleShift, setRoleShift] = useState('')
+  const [roleDescription, setRoleDescription] = useState('')
 
   async function fetchAdminData() {
     setLoading(true)
     setErrorMsg('')
 
-    const [appsRes, rolesRes, slotsRes] = await Promise.all([
+    const [appsRes, rolesRes, eventsRes, slotsRes] = await Promise.all([
       supabase
         .from('applications')
         .select('*, profiles(full_name, roll_no, phone, branch, year, campus), volunteer_roles(role_name, events(title, event_date))')
@@ -89,27 +129,36 @@ export default function AdminPanel({ currentProfile, onDataChanged, rangoliCapac
         .from('volunteer_roles')
         .select('id, role_name, total_seats, filled_seats, event_id'),
       supabase
+        .from('events')
+        .select('id, title, event_date')
+        .order('event_date', { ascending: true }),
+      supabase
         .from('rangoli_slots')
         .select('*')
         .order('created_at', { ascending: false }),
     ])
 
-    if (appsRes.error) {
-      setErrorMsg(appsRes.error.message)
-    } else {
-      setApplications(appsRes.data || [])
+    const errors = []
+
+    if (appsRes.error) errors.push(`applications: ${appsRes.error.message}`)
+    else setApplications(appsRes.data || [])
+
+    if (rolesRes.error) errors.push(`volunteer_roles: ${rolesRes.error.message}`)
+    else setRoles(rolesRes.data || [])
+
+    if (eventsRes.error) errors.push(`events: ${eventsRes.error.message}`)
+    else {
+      const evList = eventsRes.data || []
+      setEvents(evList)
+      if (evList.length > 0 && !roleEventId) {
+        setRoleEventId(evList[0].id)
+      }
     }
 
-    if (!rolesRes.error) {
-      setRoles(rolesRes.data || [])
-    }
+    if (slotsRes.error) errors.push(`rangoli_slots: ${slotsRes.error.message}`)
+    else setRangoliSlots(slotsRes.data || [])
 
-    if (slotsRes.error) {
-      setErrorMsg(prev => (prev ? `${prev} • ${slotsRes.error.message}` : slotsRes.error.message))
-    } else {
-      setRangoliSlots(slotsRes.data || [])
-    }
-
+    setErrorMsg(errors.join(' • '))
     setLoading(false)
   }
 
@@ -140,6 +189,15 @@ export default function AdminPanel({ currentProfile, onDataChanged, rangoliCapac
   const committeeSeatStats = useMemo(() => summarizeRoles(committeeRoles), [committeeRoles])
   const performSeatStats = useMemo(() => summarizeRoles(performRoles), [performRoles])
 
+  const committeeSelectedCount = useMemo(
+    () => committeeApps.filter(a => a.status === 'selected').length,
+    [committeeApps]
+  )
+  const performSelectedCount = useMemo(
+    () => performApps.filter(a => a.status === 'selected').length,
+    [performApps]
+  )
+
   const rangoliStats = useMemo(() => {
     const soloCount = rangoliSlots.filter(s => s.registration_mode === 'solo').length
     const teamCount = rangoliSlots.filter(s => s.registration_mode === 'team').length
@@ -157,7 +215,9 @@ export default function AdminPanel({ currentProfile, onDataChanged, rangoliCapac
   const roleBreakdown = useMemo(() => {
     const targetRoles = adminTrack === 'committee' ? committeeRoles : performRoles
     const countsByRoleId = applications.reduce((acc, app) => {
-      acc[app.role_id] = (acc[app.role_id] || 0) + 1
+      if (!acc[app.role_id]) acc[app.role_id] = { total: 0, selected: 0 }
+      acc[app.role_id].total += 1
+      if (app.status === 'selected') acc[app.role_id].selected += 1
       return acc
     }, {})
 
@@ -165,13 +225,15 @@ export default function AdminPanel({ currentProfile, onDataChanged, rangoliCapac
       const total = Number(role.total_seats) || 0
       const filled = Number(role.filled_seats) || 0
       const left = Math.max(0, total - filled)
+      const appStats = countsByRoleId[role.id] || { total: 0, selected: 0 }
       return {
         ...role,
         title: cleanRoleTitle(role.role_name),
         total,
         filled,
         left,
-        appsCount: countsByRoleId[role.id] || 0,
+        appsCount: appStats.total,
+        selectedCount: appStats.selected,
       }
     })
   }, [adminTrack, committeeRoles, performRoles, applications])
@@ -223,8 +285,133 @@ export default function AdminPanel({ currentProfile, onDataChanged, rangoliCapac
       setApplications(prev =>
         prev.map(a => (a.id === appId ? { ...a, status: nextStatus } : a))
       )
+      setToastMsg(`Status updated to ${nextStatus}.`)
       onDataChanged?.()
     }
+  }
+
+  function handleExportCsv() {
+    if (adminTrack === 'rangoli') {
+      const headers = [
+        'Slot ID',
+        'Mode',
+        'Team Name',
+        'Lead Name',
+        'Lead Roll No',
+        'Lead Branch',
+        'Lead Year',
+        'Lead Phone',
+        'Teammates (Name-Year-Branch-Roll)',
+        'Event Date',
+        'Note',
+      ]
+      const rows = filteredRangoliSlots.map(s => [
+        s.slot_id,
+        s.registration_mode,
+        s.team_name || '',
+        s.lead_name,
+        s.lead_roll_no,
+        s.lead_branch,
+        s.lead_year,
+        s.lead_phone,
+        Array.isArray(s.team_members)
+          ? s.team_members
+              .map(m => `${m.full_name}-${m.year}-${m.branch}-${m.roll_no}`)
+              .join(' | ')
+          : '',
+        s.event_date || '2027-01-08',
+        s.pitch || '',
+      ])
+      downloadCsv('rangoli-slots-2027.csv', headers, rows)
+      return
+    }
+
+    const headers = [
+      'Student Name',
+      'Roll No',
+      'Campus',
+      'Branch',
+      'Year',
+      'Phone',
+      'Role',
+      'Status',
+      'Pitch',
+    ]
+    const rows = filteredApps.map(a => [
+      a.profiles?.full_name || '',
+      a.profiles?.roll_no || '',
+      a.profiles?.campus || '',
+      a.profiles?.branch || '',
+      a.profiles?.year || '',
+      a.profiles?.phone || '',
+      cleanRoleTitle(a.volunteer_roles?.role_name || ''),
+      a.status || 'applied',
+      a.pitch || '',
+    ])
+    downloadCsv(`${adminTrack}-applications-2027.csv`, headers, rows)
+  }
+
+  async function handleCreateEvent(e) {
+    e.preventDefault()
+    if (!eventTitle.trim() || !eventDate) return
+    setSavingManage(true)
+    setErrorMsg('')
+
+    const { data, error } = await supabase
+      .from('events')
+      .insert({
+        title: eventTitle.trim(),
+        event_date: eventDate,
+        venue: eventVenue.trim() || 'KIET Campus',
+      })
+      .select('id, title, event_date')
+      .single()
+
+    setSavingManage(false)
+    if (error) {
+      setErrorMsg(error.message)
+      return
+    }
+
+    setEvents(prev => [...prev, data])
+    setRoleEventId(data.id)
+    setEventTitle('')
+    setShowEventModal(false)
+    setToastMsg(`Event "${data.title}" created.`)
+    onDataChanged?.()
+  }
+
+  async function handleCreateRole(e) {
+    e.preventDefault()
+    if (!roleEventId || !roleName.trim()) return
+    setSavingManage(true)
+    setErrorMsg('')
+
+    const prefix = roleTrack === 'committee' ? 'COM' : 'PRF'
+    const formattedName = `${prefix} - ${roleName.trim()}`
+
+    const { error } = await supabase.from('volunteer_roles').insert({
+      event_id: roleEventId,
+      role_name: formattedName,
+      total_seats: Number(roleSeats) || 10,
+      filled_seats: 0,
+      shift_time: roleShift.trim() || null,
+      description: roleDescription.trim() || null,
+    })
+
+    setSavingManage(false)
+    if (error) {
+      setErrorMsg(error.message)
+      return
+    }
+
+    setRoleName('')
+    setRoleShift('')
+    setRoleDescription('')
+    setShowRoleModal(false)
+    setToastMsg(`Role "${formattedName}" added.`)
+    await fetchAdminData()
+    onDataChanged?.()
   }
 
   return (
@@ -248,6 +435,50 @@ export default function AdminPanel({ currentProfile, onDataChanged, rangoliCapac
           Refresh
         </button>
       </div>
+
+      {/* Action Toolbar: Add Event, Add Volunteer Role, Export CSV */}
+      <div className="flex flex-wrap items-center justify-between gap-2 bg-white rounded-2xl border border-[#0B1A5C]/12 px-4 py-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowEventModal(true)}
+            className="px-3.5 py-2 rounded-full bg-[#0B1A5C] hover:bg-[#2F5BFF] text-white text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer"
+          >
+            <CalendarPlus className="w-3.5 h-3.5 text-[#D4F53C]" />
+            Add Event
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (!roleEventId && events[0]?.id) setRoleEventId(events[0].id)
+              setRoleTrack(adminTrack === 'perform' ? 'perform' : 'committee')
+              setShowRoleModal(true)
+            }}
+            className="px-3.5 py-2 rounded-full bg-[#EEF2FF] hover:bg-[#2F5BFF] hover:text-white text-[#0B1A5C] text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            Add Volunteer Role
+          </button>
+        </div>
+
+        <button
+          type="button"
+          onClick={handleExportCsv}
+          className="px-3.5 py-2 rounded-full bg-[#D4F53C] hover:brightness-95 text-[#0B0F14] text-xs font-extrabold inline-flex items-center gap-1.5 transition cursor-pointer"
+        >
+          <Download className="w-3.5 h-3.5" />
+          Export CSV
+        </button>
+      </div>
+
+      {toastMsg && (
+        <div className="rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-900 px-4 py-2.5 text-xs font-bold flex items-center justify-between">
+          <span>{toastMsg}</span>
+          <button type="button" onClick={() => setToastMsg('')} className="cursor-pointer">
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* 3-Card Admin Selector (Matches Student View) */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -273,11 +504,15 @@ export default function AdminPanel({ currentProfile, onDataChanged, rangoliCapac
             <div className="flex items-center gap-2">
               <h2 className="text-lg font-extrabold">Committee</h2>
               <span className="font-mono-tag text-xs font-bold px-2 py-0.5 rounded-full bg-[#D4F53C] text-[#0B0F14]">
-                {committeeSeatStats.filled}/{committeeSeatStats.total}
+                {committeeSeatStats.total > 0
+                  ? `${committeeSeatStats.filled}/${committeeSeatStats.total}`
+                  : `${committeeSelectedCount} sel`}
               </span>
             </div>
             <p className={`text-xs mt-0.5 ${adminTrack === 'committee' ? 'text-white/80' : 'text-[#0B1A5C]/70'}`}>
-              {committeeSeatStats.left} left • {committeeApps.length} applicants
+              {committeeSeatStats.total > 0
+                ? `${committeeSeatStats.left} left • ${committeeApps.length} applicants`
+                : `${committeeApps.length} applicants • ${committeeSelectedCount} selected`}
             </p>
           </div>
         </button>
@@ -304,11 +539,15 @@ export default function AdminPanel({ currentProfile, onDataChanged, rangoliCapac
             <div className="flex items-center gap-2">
               <h2 className="text-lg font-extrabold">Perform</h2>
               <span className="font-mono-tag text-xs font-bold px-2 py-0.5 rounded-full bg-[#D4F53C] text-[#0B0F14]">
-                {performSeatStats.filled}/{performSeatStats.total}
+                {performSeatStats.total > 0
+                  ? `${performSeatStats.filled}/${performSeatStats.total}`
+                  : `${performSelectedCount} sel`}
               </span>
             </div>
             <p className={`text-xs mt-0.5 ${adminTrack === 'perform' ? 'text-white/80' : 'text-[#0B1A5C]/70'}`}>
-              {performSeatStats.left} left • {performApps.length} applicants
+              {performSeatStats.total > 0
+                ? `${performSeatStats.left} left • ${performApps.length} applicants`
+                : `${performApps.length} applicants • ${performSelectedCount} selected`}
             </p>
           </div>
         </button>
@@ -335,7 +574,9 @@ export default function AdminPanel({ currentProfile, onDataChanged, rangoliCapac
             <div className="flex items-center gap-2">
               <h2 className="text-lg font-extrabold">Rangoli Slots</h2>
               <span className="font-mono-tag text-xs font-bold px-2 py-0.5 rounded-full bg-[#D4F53C] text-[#0B0F14]">
-                {rangoliStats.hasCap ? `${rangoliStats.totalSlots}/${rangoliStats.cap}` : `${rangoliStats.totalSlots} booked`}
+                {rangoliStats.hasCap
+                  ? `${rangoliStats.totalSlots}/${rangoliStats.cap}`
+                  : `${rangoliStats.totalSlots} booked`}
               </span>
             </div>
             <p className={`text-xs mt-0.5 ${adminTrack === 'rangoli' ? 'text-white/80' : 'text-[#0B1A5C]/70'}`}>
@@ -371,7 +612,7 @@ export default function AdminPanel({ currentProfile, onDataChanged, rangoliCapac
             <p className="text-[11px] font-bold uppercase text-[#0B1A5C]/65">
               {rangoliStats.hasCap ? 'Slots Left' : 'Total Students'}
             </p>
-            <p className="font-mono-tag text-xl font-extrabold text-[#0B1A5C] mt-0.5">
+            <p className="font-mono-tag text-xl font-extrabold text-[#0B0F14] mt-0.5">
               {rangoliStats.hasCap ? rangoliStats.left : rangoliStats.totalParticipants}
             </p>
           </div>
@@ -383,31 +624,39 @@ export default function AdminPanel({ currentProfile, onDataChanged, rangoliCapac
               {adminTrack === 'committee' ? 'Committee' : 'Perform'} Seat Analysis
             </h3>
             <span className="font-mono-tag text-xs font-bold bg-[#EEF2FF] text-[#0B1A5C] px-3 py-1 rounded-full">
-              Filled: {adminTrack === 'committee' ? committeeSeatStats.filled : performSeatStats.filled} /{' '}
-              {adminTrack === 'committee' ? committeeSeatStats.total : performSeatStats.total} • Left:{' '}
-              {adminTrack === 'committee' ? committeeSeatStats.left : performSeatStats.left}
+              {adminTrack === 'committee'
+                ? `Seats: ${committeeSeatStats.filled}/${committeeSeatStats.total} • Left: ${committeeSeatStats.left} • Selected: ${committeeSelectedCount}`
+                : `Seats: ${performSeatStats.filled}/${performSeatStats.total} • Left: ${performSeatStats.left} • Selected: ${performSelectedCount}`}
             </span>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-            {roleBreakdown.map(r => (
-              <div
-                key={r.id}
-                className="rounded-2xl border border-[#0B1A5C]/12 bg-[#F5F7FF]/60 px-3.5 py-2.5 flex items-center justify-between gap-2"
-              >
-                <div className="min-w-0">
-                  <p className="text-xs font-bold text-[#0B0F14] truncate">{r.title}</p>
-                  <p className="text-[11px] text-[#0B1A5C]/70">{r.appsCount} applied</p>
-                </div>
-                <span
-                  className={`font-mono-tag text-[11px] font-bold px-2.5 py-1 rounded-full shrink-0 ${
-                    r.left > 0 ? 'bg-[#D4F53C] text-[#0B0F14]' : 'bg-amber-100 text-[#0B0F14]'
-                  }`}
+          {roleBreakdown.length === 0 ? (
+            <p className="text-xs text-[#0B1A5C]/70">
+              Role seat counts are unavailable from <code>volunteer_roles</code> right now (check RLS/Refresh). Applicant rows below are still loaded.
+            </p>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+              {roleBreakdown.map(r => (
+                <div
+                  key={r.id}
+                  className="rounded-2xl border border-[#0B1A5C]/12 bg-[#F5F7FF]/60 px-3.5 py-2.5 flex items-center justify-between gap-2"
                 >
-                  {r.filled}/{r.total} • {r.left} left
-                </span>
-              </div>
-            ))}
-          </div>
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-[#0B0F14] truncate">{r.title}</p>
+                    <p className="text-[11px] text-[#0B1A5C]/70">
+                      {r.appsCount} applied • {r.selectedCount} selected
+                    </p>
+                  </div>
+                  <span
+                    className={`font-mono-tag text-[11px] font-bold px-2.5 py-1 rounded-full shrink-0 ${
+                      r.left > 0 ? 'bg-[#D4F53C] text-[#0B0F14]' : 'bg-amber-100 text-[#0B0F14]'
+                    }`}
+                  >
+                    {r.filled}/{r.total} • {r.left} left
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
@@ -582,6 +831,121 @@ export default function AdminPanel({ currentProfile, onDataChanged, rangoliCapac
               </div>
             ))
           )}
+        </div>
+      )}
+
+      {/* Add Event Modal */}
+      {showEventModal && (
+        <div className="fixed inset-0 z-50 bg-[#0B0F14]/55 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="max-w-md w-full bg-white rounded-3xl border border-[#0B1A5C]/12 p-6 space-y-4 shadow-xl">
+            <div className="flex items-center justify-between">
+              <h3 className="text-lg font-extrabold text-[#0B0F14]">Add Event</h3>
+              <button type="button" onClick={() => setShowEventModal(false)} className="cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form onSubmit={handleCreateEvent} className="space-y-3">
+              <input
+                required
+                value={eventTitle}
+                onChange={e => setEventTitle(e.target.value)}
+                placeholder="Event title (e.g. Sankranthi Sambaralu 2027)"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-[#0B1A5C]/20 text-sm"
+              />
+              <input
+                required
+                type="date"
+                value={eventDate}
+                onChange={e => setEventDate(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-xl border border-[#0B1A5C]/20 text-sm"
+              />
+              <input
+                value={eventVenue}
+                onChange={e => setEventVenue(e.target.value)}
+                placeholder="Venue"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-[#0B1A5C]/20 text-sm"
+              />
+              <button
+                type="submit"
+                disabled={savingManage}
+                className="w-full py-2.5 rounded-full bg-[#0B1A5C] text-white text-sm font-bold cursor-pointer"
+              >
+                {savingManage ? 'Saving...' : 'Create Event'}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Add Volunteer Role Modal */}
+      {showRoleModal && (
+        <div className="fixed inset-0 z-50 bg-[#0B0F14]/55 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="max-w-md w-full bg-white rounded-3xl border border-[#0B1A5C]/12 p-6 space-y-4 shadow-xl">
+            <div className="flex items-center justify-between">
+              <h3 className="text-lg font-extrabold text-[#0B0F14]">Add Volunteer Role</h3>
+              <button type="button" onClick={() => setShowRoleModal(false)} className="cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form onSubmit={handleCreateRole} className="space-y-3">
+              <select
+                value={roleEventId}
+                onChange={e => setRoleEventId(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-xl border border-[#0B1A5C]/20 text-sm bg-white"
+              >
+                {events.map(ev => (
+                  <option key={ev.id} value={ev.id}>
+                    {ev.title} ({ev.event_date})
+                  </option>
+                ))}
+              </select>
+              <select
+                value={roleTrack}
+                onChange={e => setRoleTrack(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-xl border border-[#0B1A5C]/20 text-sm bg-white"
+              >
+                <option value="committee">Committee</option>
+                <option value="perform">Perform</option>
+              </select>
+              <input
+                required
+                value={roleName}
+                onChange={e => setRoleName(e.target.value)}
+                placeholder="Role name (e.g. Logistics, Kolattam)"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-[#0B1A5C]/20 text-sm"
+              />
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  type="number"
+                  min={1}
+                  value={roleSeats}
+                  onChange={e => setRoleSeats(e.target.value)}
+                  placeholder="Total seats"
+                  className="px-3.5 py-2.5 rounded-xl border border-[#0B1A5C]/20 text-sm"
+                />
+                <input
+                  value={roleShift}
+                  onChange={e => setRoleShift(e.target.value)}
+                  placeholder="Shift (optional)"
+                  className="px-3.5 py-2.5 rounded-xl border border-[#0B1A5C]/20 text-sm"
+                />
+              </div>
+              <textarea
+                rows={2}
+                value={roleDescription}
+                onChange={e => setRoleDescription(e.target.value)}
+                placeholder="Description (optional)"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-[#0B1A5C]/20 text-sm"
+              />
+              <button
+                type="submit"
+                disabled={savingManage}
+                className="w-full py-2.5 rounded-full bg-[#2F5BFF] text-white text-sm font-bold cursor-pointer"
+              >
+                {savingManage ? 'Saving...' : 'Add Role'}
+              </button>
+            </form>
+          </div>
         </div>
       )}
     </div>
