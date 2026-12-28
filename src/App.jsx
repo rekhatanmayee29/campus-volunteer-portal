@@ -35,7 +35,7 @@ function getRoleTrack(role) {
     return 'committee'
   }
 
-  const hay = `${role?.role_name \vert{}\vert{} ''}${role?.description || ''}`.toLowerCase()
+  const hay = `${role?.role_name || ''} ${role?.description || ''}`.toLowerCase()
   if (/\b(dnc|dance|music|concert|choreograph|kolattam|sing|skit|drama|anchoring|perform)\b/.test(hay)) {
     return 'perform'
   }
@@ -569,4 +569,474 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setActiveTab('roles')}
-                className={`px-
+                className={`px-4 py-2 rounded-full text-xs sm:text-sm font-bold transition cursor-pointer ${
+                  activeTab === 'roles'
+                    ? 'bg-[#2F5BFF] text-white shadow-xs'
+                    : 'text-[#0B1A5C] hover:bg-white/80'
+                }`}
+              >
+                Open Volunteer Roles
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('applications')}
+                className={`px-4 py-2 rounded-full text-xs sm:text-sm font-bold transition flex items-center gap-2 cursor-pointer ${
+                  activeTab === 'applications'
+                    ? 'bg-[#2F5BFF] text-white shadow-xs'
+                    : 'text-[#0B1A5C] hover:bg-white/80'
+                }`}
+              >
+                My Applications
+                <span
+                  className={`font-mono-tag text-xs px-2 py-0.5 rounded-full ${
+                    activeTab === 'applications'
+                      ? 'bg-[#D4F53C] text-[#0B0F14] font-bold'
+                      : 'bg-white text-[#0B1A5C]'
+                  }`}
+                >
+                  {myApps.length}
+                </span>
+              </button>
+            </div>
+
+            {/* TAB 1: SANKRANTHI SAMBARALU 2027 BAR + TWO BOXES */}
+            {activeTab === 'roles' && (
+              <div className="space-y-6">
+                {/* Event Title Bar */}
+                <div className="w-full bg-linear-to-r from-[#0B1A5C] to-[#2F5BFF] text-white rounded-2xl px-6 py-4 shadow-[0_10px_25px_rgba(11,26,92,0.16)] flex items-center justify-between gap-3">
+                  <h1 className="text-lg sm:text-2xl font-extrabold tracking-tight">
+                    Sankranthi Sambaralu 2027
+                  </h1>
+                  <span className="font-mono-tag text-xs font-bold bg-[#D4F53C] text-[#0B0F14] px-3 py-1 rounded-full shrink-0">
+                    2027-01-09
+                  </span>
+                </div>
+
+                {/* Two Boxes: Join a Committee | Perform */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedTrack('committee')}
+                    className={`text-left rounded-3xl p-6 border-2 transition cursor-pointer flex items-center gap-4 ${
+                      selectedTrack === 'committee'
+                        ? 'bg-[#0B1A5C] text-white border-[#0B1A5C] shadow-lg'
+                        : 'bg-white text-[#0B0F14] border-[#0B1A5C]/12 hover:border-[#2F5BFF]'
+                    }`}
+                  >
+                    <span
+                      className={`w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 ${
+                        selectedTrack === 'committee'
+                          ? 'bg-[#D4F53C] text-[#0B0F14]'
+                          : 'bg-[#EEF2FF] text-[#2F5BFF]'
+                      }`}
+                    >
+                      <Briefcase className="w-6 h-6" />
+                    </span>
+                    <div>
+                      <h2 className="text-lg font-extrabold">Join a Committee</h2>
+                      <p
+                        className={`text-xs mt-0.5 ${
+                          selectedTrack === 'committee' ? 'text-white/80' : 'text-[#0B1A5C]/70'
+                        }`}
+                      >
+                        Organize, manage stalls, PR, logistics &amp; hospitality
+                      </p>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setSelectedTrack('perform')}
+                    className={`text-left rounded-3xl p-6 border-2 transition cursor-pointer flex items-center gap-4 ${
+                      selectedTrack === 'perform'
+                        ? 'bg-[#0B1A5C] text-white border-[#0B1A5C] shadow-lg'
+                        : 'bg-white text-[#0B0F14] border-[#0B1A5C]/12 hover:border-[#2F5BFF]'
+                    }`}
+                  >
+                    <span
+                      className={`w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 ${
+                        selectedTrack === 'perform'
+                          ? 'bg-[#D4F53C] text-[#0B0F14]'
+                          : 'bg-[#EEF2FF] text-[#2F5BFF]'
+                      }`}
+                    >
+                      <Music className="w-6 h-6" />
+                    </span>
+                    <div>
+                      <h2 className="text-lg font-extrabold">Perform</h2>
+                      <p
+                        className={`text-xs mt-0.5 ${
+                          selectedTrack === 'perform' ? 'text-white/80' : 'text-[#0B1A5C]/70'
+                        }`}
+                      >
+                        Dance tracks, music concert, anchoring &amp; stage acts
+                      </p>
+                    </div>
+                  </button>
+                </div>
+
+                {/* Filtered Role Cards */}
+                {selectedTrack && (
+                  <div className="space-y-6 pt-2">
+                    {!hasVisibleRoles ? (
+                      <div className="bg-white rounded-3xl border border-dashed border-[#0B1A5C]/25 p-10 text-center">
+                        <p className="font-bold text-[#0B0F14]">
+                          No {selectedTrack === 'perform' ? 'performer' : 'committee'} roles open right now.
+                        </p>
+                      </div>
+                    ) : (
+                      events.map(event => {
+                        const visibleRoles = (event.volunteer_roles || []).filter(
+                          role => getRoleTrack(role) === selectedTrack
+                        )
+                        if (visibleRoles.length === 0) return null
+
+                        return (
+                          <section
+                            key={event.id}
+                            className="bg-white rounded-3xl border border-[#0B1A5C]/12 p-6 shadow-[0_12px_30px_rgba(11,15,20,0.04)]"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2 mb-4 pb-4 border-b border-[#0B1A5C]/10">
+                              <div>
+                                <h2 className="text-xl font-extrabold tracking-tight text-[#0B0F14]">
+                                  {selectedTrack === 'perform' ? 'Perform' : 'Join a Committee'}
+                                </h2>
+                                <p className="text-[#0B1A5C]/75 text-sm mt-0.5">{event.title}</p>
+                              </div>
+                              <span className="font-mono-tag inline-flex items-center gap-1.5 text-xs font-semibold bg-[#EEF2FF] text-[#0B1A5C] px-3.5 py-1.5 rounded-full">
+                                <Calendar className="w-3.5 h-3.5 text-[#2F5BFF]" /> {event.event_date}
+                              </span>
+                            </div>
+
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                              {visibleRoles.map(role => {
+                                const spotsLeft = Math.max(0, role.max_vacancies - role.filled_count)
+                                const isFull = spotsLeft === 0
+                                const alreadyApplied = appliedRoleIds.has(role.id)
+                                const { eligible, reason } = checkEligibility(role)
+
+                                return (
+                                  <div
+                                    key={role.id}
+                                    className="border border-[#0B1A5C]/12 rounded-2xl p-5 flex flex-col justify-between bg-[#F5F7FF]/45 hover:border-[#2F5BFF]/50 transition"
+                                  >
+                                    <div>
+                                      <div className="flex items-start justify-between gap-2">
+                                        <h3 className="font-bold text-base text-[#0B0F14]">
+                                          {cleanRoleTitle(role.role_name)}
+                                        </h3>
+                                        <span
+                                          className={`text-xs font-bold px-2.5 py-1 rounded-full shrink-0 ${
+                                            isFull
+                                              ? 'bg-amber-100 text-[#0B0F14]'
+                                              : 'bg-[#D4F53C] text-[#0B0F14]'
+                                          }`}
+                                        >
+                                          <Users className="w-3 h-3 inline mr-1" />
+                                          {isFull ? 'Waitlist Open' : `${spotsLeft} of ${role.max_vacancies} left`}
+                                        </span>
+                                      </div>
+                                      <p className="text-[#0B1A5C]/75 text-sm mt-2">{role.description}</p>
+
+                                      <div className="flex flex-wrap gap-1.5 mt-3">
+                                        <span className="font-mono-tag text-[11px] bg-white text-[#0B1A5C] border border-[#0B1A5C]/12 px-2.5 py-0.5 rounded-full">
+                                          Year: {role.allowed_years?.join(', ') || 'All'}
+                                        </span>
+                                        {role.required_skill && (
+                                          <span className="text-[11px] font-semibold bg-[#EEF2FF] text-[#2F5BFF] border border-[#2F5BFF]/20 px-2.5 py-0.5 rounded-full">
+                                            Skill: {role.required_skill}
+                                          </span>
+                                        )}
+                                      </div>
+                                    </div>
+
+                                    <div className="mt-5 pt-3 border-t border-[#0B1A5C]/10">
+                                      {alreadyApplied ? (
+                                        <button
+                                          type="button"
+                                          disabled
+                                          className="w-full py-2 rounded-full bg-[#D4F53C]/45 text-[#0B0F14] font-bold text-xs flex items-center justify-center gap-1.5"
+                                        >
+                                          <CheckCircle2 className="w-4 h-4" /> Applied
+                                        </button>
+                                      ) : !eligible ? (
+                                        <button
+                                          type="button"
+                                          disabled
+                                          className="w-full py-2 rounded-full bg-[#EEF2FF] text-[#0B1A5C]/65 font-semibold text-xs flex items-center justify-center gap-1.5 cursor-not-allowed"
+                                        >
+                                          <Lock className="w-3.5 h-3.5" /> {reason}
+                                        </button>
+                                      ) : (
+                                        <button
+                                          type="button"
+                                          onClick={() => handleOpenApplyModal(role)}
+                                          className="w-full py-2.5 rounded-full bg-[#2F5BFF] hover:bg-[#0B1A5C] text-white font-bold text-xs transition cursor-pointer"
+                                        >
+                                          {isFull ? 'Join Waitlist' : 'Apply Now'}
+                                        </button>
+                                      )}
+                                    </div>
+                                  </div>
+                                )
+                              })}
+                            </div>
+                          </section>
+                        )
+                      })
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* TAB 2: MY APPLICATIONS TRACKER */}
+            {activeTab === 'applications' && (
+              <div className="space-y-3">
+                {myApps.length === 0 ? (
+                  <p className="text-[#0B1A5C]/70 text-sm bg-white p-8 rounded-2xl border border-[#0B1A5C]/12 text-center">
+                    You haven&apos;t applied to any volunteer roles yet.
+                  </p>
+                ) : (
+                  myApps.map(app => (
+                    <div
+                      key={app.id}
+                      className="bg-white p-5 rounded-2xl border border-[#0B1A5C]/12 flex items-center justify-between gap-3"
+                    >
+                      <div>
+                        <h4 className="font-bold text-[#0B0F14]">
+                          {cleanRoleTitle(app.volunteer_roles?.role_name)}
+                        </h4>
+                        <p className="text-xs text-[#0B1A5C]/70 mt-0.5">
+                          {app.volunteer_roles?.events?.title} •{' '}
+                          <span className="font-mono-tag">{app.volunteer_roles?.events?.event_date}</span>
+                        </p>
+                      </div>
+                      <span
+                        className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold capitalize border ${
+                          APP_STATUS_BADGE[app.status] || 'bg-[#EEF2FF] text-[#0B1A5C] border-[#2F5BFF]/20'
+                        }`}
+                      >
+                        <Clock className="w-3.5 h-3.5" /> {app.status}
+                      </span>
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
+          </>
+        )}
+      </main>
+
+      {/* APPLY MODAL */}
+      {applyingRole && (
+        <div className="fixed inset-0 bg-[#0B0F14]/50 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+          <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-[#0B1A5C]/15">
+            <h3 className="text-lg font-extrabold text-[#0B0F14]">
+              Apply for {cleanRoleTitle(applyingRole.role_name)}<span className="text-[#2F5BFF]">.</span>
+            </h3>
+            <p className="text-xs text-[#0B1A5C]/75 mt-1">
+              Applying as <strong className="text-[#0B0F14]">{profile.full_name}</strong> ({profile.roll_no} • {profile.phone} • {profile.campus} • {profile.program} • Year {profile.year} {profile.branch})
+            </p>
+
+            {applyingRole.required_skill && !profile.skills?.includes(applyingRole.required_skill) && (
+              <p className="text-xs text-[#0B0F14] bg-[#D4F53C]/35 border border-[#0B1A5C]/15 rounded-xl p-2.5 mt-3 font-medium">
+                Heads up: This role prefers <strong>{applyingRole.required_skill}</strong>, which isn&apos;t listed on your profile—you can still apply and mention your interest below.
+              </p>
+            )}
+
+            <form onSubmit={handleApplySubmit} className="mt-4 space-y-4">
+              <div>
+                <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-1.5">
+                  Short Note / Experience (Optional)
+                </label>
+                <textarea
+                  rows={3}
+                  value={pitchNote}
+                  onChange={e => setPitchNote(e.target.value)}
+                  placeholder="Share why you'd be a great fit for this role..."
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#0B1A5C]/20 bg-[#F5F7FF] text-sm text-[#0B0F14] focus:bg-white focus:border-[#2F5BFF] focus:outline-none"
+                />
+              </div>
+              <div className="flex gap-2 justify-end">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setApplyingRole(null)
+                    setPitchNote('')
+                  }}
+                  className="px-4 py-2 text-xs font-bold text-[#0B1A5C] rounded-full hover:bg-[#EEF2FF] transition cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="px-5 py-2 text-xs font-extrabold bg-[#2F5BFF] hover:bg-[#0B1A5C] disabled:opacity-60 text-white rounded-full transition cursor-pointer"
+                >
+                  {submitting ? 'Submitting...' : 'Confirm Application'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* EDIT PROFILE MODAL */}
+      {editingProfile && (
+        <div className="fixed inset-0 bg-[#0B0F14]/50 backdrop-blur-xs flex items-center justify-center p-4 z-50 overflow-y-auto">
+          <div className="bg-white rounded-3xl max-w-lg w-full p-6 shadow-2xl border border-[#0B1A5C]/15 my-auto">
+            <h3 className="text-xl font-extrabold text-[#0B0F14]">
+              Edit Volunteer Profile<span className="text-[#2F5BFF]">.</span>
+            </h3>
+
+            {profileError && (
+              <div className="mt-3 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 text-xs font-semibold">
+                {profileError}
+              </div>
+            )}
+
+            <form onSubmit={handleUpdateProfile} className="mt-4 space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-1.5">Full Name</label>
+                  <input
+                    required
+                    value={fullName}
+                    onChange={e => setFullName(e.target.value)}
+                    placeholder="Full Name"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#0B1A5C]/20 bg-[#F5F7FF] text-sm text-[#0B0F14] focus:bg-white focus:border-[#2F5BFF] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-1.5">Roll Number</label>
+                  <input
+                    required
+                    value={rollNo}
+                    onChange={e => setRollNo(e.target.value)}
+                    placeholder="Roll Number"
+                    className="font-mono-tag w-full px-3.5 py-2.5 rounded-xl border border-[#0B1A5C]/20 bg-[#F5F7FF] text-sm text-[#0B0F14] uppercase focus:bg-white focus:border-[#2F5BFF] focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-1.5">Mobile Number</label>
+                <input
+                  type="tel"
+                  inputMode="numeric"
+                  required
+                  value={phone}
+                  onChange={e => setPhone(e.target.value)}
+                  placeholder="10-digit mobile number"
+                  className="font-mono-tag w-full px-3.5 py-2.5 rounded-xl border border-[#0B1A5C]/20 bg-[#F5F7FF] text-sm text-[#0B0F14] focus:bg-white focus:border-[#2F5BFF] focus:outline-none"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div>
+                  <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-1.5">Campus</label>
+                  <select
+                    value={campus}
+                    onChange={e => setCampus(e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#0B1A5C]/20 bg-white text-sm text-[#0B0F14] focus:border-[#2F5BFF] focus:outline-none"
+                  >
+                    {CAMPUS_OPTIONS.map(c => <option key={c} value={c}>{c}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-1.5">Program</label>
+                  <select
+                    value={program}
+                    onChange={e => setProgram(e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#0B1A5C]/20 bg-white text-sm text-[#0B0F14] focus:border-[#2F5BFF] focus:outline-none"
+                  >
+                    {PROGRAM_OPTIONS.map(p => <option key={p} value={p}>{p}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-1.5">Stay Type</label>
+                  <select
+                    value={residenceType}
+                    onChange={e => setResidenceType(e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#0B1A5C]/20 bg-white text-sm text-[#0B0F14] focus:border-[#2F5BFF] focus:outline-none"
+                  >
+                    {RESIDENCE_OPTIONS.map(r => <option key={r} value={r}>{r}</option>)}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-1.5">Year of Study</label>
+                  <select
+                    value={year}
+                    onChange={e => setYear(e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#0B1A5C]/20 bg-white text-sm text-[#0B0F14] focus:border-[#2F5BFF] focus:outline-none"
+                  >
+                    <option value={1}>1st Year</option>
+                    <option value={2}>2nd Year</option>
+                    <option value={3}>3rd Year</option>
+                    <option value={4}>4th Year</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-1.5">Branch</label>
+                  <select
+                    value={branch}
+                    onChange={e => setBranch(e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#0B1A5C]/20 bg-white text-sm text-[#0B0F14] focus:border-[#2F5BFF] focus:outline-none"
+                  >
+                    {BRANCH_OPTIONS.map(b => <option key={b} value={b}>{b}</option>)}
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-2">
+                  Your Skills
+                </label>
+                <div className="flex flex-wrap gap-2">
+                  {SKILL_OPTIONS.map(skill => {
+                    const active = skills.includes(skill)
+                    return (
+                      <button
+                        type="button"
+                        key={skill}
+                        onClick={() => toggleSkill(skill)}
+                        className={`px-3.5 py-1.5 rounded-full text-xs font-bold border transition cursor-pointer ${
+                          active
+                            ? 'bg-[#D4F53C] text-[#0B0F14] border-[#0B0F14]'
+                            : 'bg-[#F5F7FF] text-[#0B1A5C] border-[#0B1A5C]/15 hover:border-[#2F5BFF]'
+                        }`}
+                      >
+                        {skill}
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+
+              <div className="flex gap-2 justify-end pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingProfile(false)}
+                  className="px-4 py-2 text-xs font-bold text-[#0B1A5C] rounded-full hover:bg-[#EEF2FF] transition cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingProfile}
+                  className="px-5 py-2 text-xs font-extrabold bg-[#2F5BFF] hover:bg-[#0B1A5C] disabled:opacity-60 text-white rounded-full transition cursor-pointer"
+                >
+                  {savingProfile ? 'Saving...' : 'Save Changes'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
