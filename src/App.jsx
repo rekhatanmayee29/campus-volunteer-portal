@@ -90,17 +90,25 @@ function getRemainingSeats(role, filledByRoleId = {}) {
   const totalRaw = Number(role?.total_seats ?? role?.seats_total ?? role?.capacity ?? 0)
   const total = Number.isFinite(totalRaw) && totalRaw > 0 ? totalRaw : 0
 
+  const hasRpcFilled =
+    role?.id &&
+    filledByRoleId &&
+    Object.prototype.hasOwnProperty.call(filledByRoleId, role.id) &&
+    Number.isFinite(Number(filledByRoleId[role.id]))
+
   const hasExplicitFilled =
     role?.filled_seats !== undefined &&
     role?.filled_seats !== null &&
     Number.isFinite(Number(role.filled_seats))
 
-  const fallbackFilled = Number(filledByRoleId?.[role?.id] ?? role?.selected_count ?? 0)
-  const filled = hasExplicitFilled
-    ? Number(role.filled_seats)
-    : Number.isFinite(fallbackFilled) && fallbackFilled > 0
-      ? fallbackFilled
-      : 0
+  const fallbackFilled = Number(role?.selected_count ?? 0)
+  const filled = hasRpcFilled
+    ? Number(filledByRoleId[role.id])
+    : hasExplicitFilled
+      ? Number(role.filled_seats)
+      : Number.isFinite(fallbackFilled) && fallbackFilled > 0
+        ? fallbackFilled
+        : 0
 
   return {
     total,
@@ -255,16 +263,22 @@ export default function App() {
   }
 
   async function fetchRoleOccupancy() {
-    const { data, error } = await supabase
-      .from('applications')
-      .select('role_id, status')
+    const { data, error } = await supabase.rpc('get_role_occupancy')
+    if (!error && Array.isArray(data)) {
+      const counts = {}
+      for (const row of data) {
+        if (!row?.role_id) continue
+        counts[row.role_id] = Number(row.selected_count ?? 0)
+      }
+      setFilledByRoleId(counts)
+      return
+    }
 
-    if (error || !Array.isArray(data)) return
-
+    const { data: fallback } = await supabase.from('applications').select('role_id, status')
+    if (!Array.isArray(fallback)) return
     const counts = {}
-    for (const row of data) {
-      if (!row?.role_id) continue
-      if (row.status === 'rejected' || row.status === 'waitlisted') continue
+    for (const row of fallback) {
+      if (!row?.role_id || row.status !== 'selected') continue
       counts[row.role_id] = (counts[row.role_id] || 0) + 1
     }
     setFilledByRoleId(counts)
@@ -412,7 +426,14 @@ export default function App() {
       openEditProfile()
       return
     }
-    const targetRole = role || findRangoliRole() || { id: 'rangoli-direct', role_name: 'Rangoli Competition' }
+    const targetRole =
+      role || findRangoliRole() || { id: 'rangoli-direct', role_name: 'Rangoli Competition' }
+
+    if (!isRangoliRole(targetRole) && targetRole.id !== 'rangoli-direct') {
+      const { total, left } = getRemainingSeats(targetRole, filledByRoleId)
+      if (total > 0 && left <= 0) return
+    }
+
     setApplyingRole(targetRole)
     setPitchNote('')
     setRegistrationMode('solo')
@@ -495,6 +516,15 @@ export default function App() {
     setApplyError('')
 
     const isRangoli = isRangoliRole(applyingRole) || applyingRole.id === 'rangoli-direct'
+
+    if (!isRangoli) {
+      const { total, left } = getRemainingSeats(applyingRole, filledByRoleId)
+      if (total > 0 && left <= 0) {
+        setApplyError('Registration is closed because all seats for this role are full.')
+        return
+      }
+    }
+
     const cleanedMembers =
       isRangoli && registrationMode === 'team'
         ? teamMembers.map(m => ({
@@ -1063,6 +1093,7 @@ export default function App() {
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                           {filteredRoles.map(role => {
                             const { total, left } = getRemainingSeats(role, filledByRoleId)
+                            const isFull = total > 0 && left <= 0
                             const alreadyApplied = appliedRoleIds.has(role.id)
                             const eligibility = checkEligibility(role)
                             const isRangoli = isRangoliRole(role)
@@ -1079,12 +1110,12 @@ export default function App() {
                                     </h3>
                                     <span
                                       className={`font-mono-tag text-xs font-bold px-2.5 py-1 rounded-full shrink-0 ${
-                                        left > 0
-                                          ? 'bg-[#D4F53C] text-[#0B0F14]'
-                                          : 'bg-amber-100 text-[#0B0F14]'
+                                        isFull
+                                          ? 'bg-slate-200 text-[#0B0F14]'
+                                          : 'bg-[#D4F53C] text-[#0B0F14]'
                                       }`}
                                     >
-                                      {left} of {total} left
+                                      {isFull ? `Full (${total}/${total})` : `${left} of ${total} left`}
                                     </span>
                                   </div>
 
@@ -1109,7 +1140,7 @@ export default function App() {
                                     </span>
                                   ) : (
                                     <span className="text-xs font-semibold text-[#0B1A5C]/65">
-                                      {isRangoli ? '8th Jan 2027 • Open to all' : 'Eligible'}
+                                      {isRangoli ? '8th Jan 2027 • Open to all' : isFull ? 'Seats filled' : 'Eligible'}
                                     </span>
                                   )}
 
@@ -1129,11 +1160,11 @@ export default function App() {
                                   ) : (
                                     <button
                                       type="button"
-                                      disabled={!eligibility.eligible}
+                                      disabled={!eligibility.eligible || isFull}
                                       onClick={() => handleOpenApplyModal(role)}
-                                      className="px-4 py-2 rounded-full bg-[#2F5BFF] hover:bg-[#0B1A5C] disabled:opacity-50 text-white text-xs font-bold transition cursor-pointer"
+                                      className="px-4 py-2 rounded-full bg-[#2F5BFF] hover:bg-[#0B1A5C] disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-bold transition cursor-pointer"
                                     >
-                                      {left > 0 ? 'Apply Now' : 'Join Waitlist'}
+                                      {isFull ? 'Registration Closed' : 'Apply Now'}
                                     </button>
                                   )}
                                 </div>
