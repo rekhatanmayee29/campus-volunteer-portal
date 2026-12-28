@@ -27,18 +27,15 @@ function cleanRoleTitle(roleName = '') {
 }
 
 function getRoleTrack(role) {
-  const explicit = String(role?.track || role?.category || role?.role_type || '').toLowerCase()
-  if (explicit.includes('perform') || explicit.includes('stage') || explicit.includes('artist')) {
+  const hay = `${role?.role_name || ''} ${role?.description || ''} ${role?.track || ''} ${role?.category || ''} ${role?.role_type || ''}`.toLowerCase()
+
+  // Cultural / stage acts strictly belong in "Perform"
+  if (
+    /\b(dnc|dance|dancer|choreo|choreograph|kolattam|tappetagullu|dappu|music|mus|concert|sing|singer|vocal|instrument|band|skit|drama|theatre|mime|act|acting|anchor|anchoring|emcee|host|traditional\s*walk|flashmob|solo|duet|group\s*act|cultural|perform|performance|performer|artist|south\s*indian|western|classical|folk|formation|formations)\b/.test(hay)
+  ) {
     return 'perform'
-  }
-  if (explicit.includes('committee') || explicit.includes('volunteer') || explicit.includes('ops')) {
-    return 'committee'
   }
 
-  const hay = `${role?.role_name || ''} ${role?.description || ''}`.toLowerCase()
-  if (/\b(dnc|dance|music|concert|choreograph|kolattam|sing|skit|drama|anchoring|perform)\b/.test(hay)) {
-    return 'perform'
-  }
   return 'committee'
 }
 
@@ -639,7 +636,7 @@ export default function App() {
                           selectedTrack === 'committee' ? 'text-white/80' : 'text-[#0B1A5C]/70'
                         }`}
                       >
-                        Organize, manage stalls, PR, logistics &amp; hospitality
+                        Decoration, Stalls, Hospitality, Discipline, PR &amp; Logistics
                       </p>
                     </div>
                   </button>
@@ -669,7 +666,7 @@ export default function App() {
                           selectedTrack === 'perform' ? 'text-white/80' : 'text-[#0B1A5C]/70'
                         }`}
                       >
-                        Dance tracks, music concert, anchoring &amp; stage acts
+                        Dance, Music, Kolattam, Traditional Walk &amp; Cultural Acts
                       </p>
                     </div>
                   </button>
@@ -739,7 +736,7 @@ export default function App() {
                                       <p className="text-[#0B1A5C]/75 text-sm mt-2">{role.description}</p>
 
                                       <div className="flex flex-wrap gap-1.5 mt-3">
-                                        <span className="font-mono-tag text-[11px] bg-white text-[#0B1A5C] border border-[#0B1A5C]/12 px-2.5 py-0.5 rounded-full">
+                                        <span className="font-mono-tag text-[11px] bg-white text-[#0B0F14] border border-[#0B1A5C]/12 px-2.5 py-0.5 rounded-full">
                                           Year: {role.allowed_years?.join(', ') || 'All'}
                                         </span>
                                         {role.required_skill && (
