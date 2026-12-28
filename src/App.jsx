@@ -3,12 +3,27 @@ import { supabase } from './supabaseClient'
 import AdminPanel from './AdminPanel'
 import AuthView from './AuthView'
 import { Lock, CheckCircle2, Users, Calendar, Briefcase, LogOut, Sparkles, Clock, ShieldCheck, Pencil } from 'lucide-react'
-const ROLE_TRACK_FILTERS = ['all', 'committee', 'perform']
+
+const SKILL_OPTIONS = ['Anchoring', 'Public Speaking', 'Canva / Design', 'Video Editing', 'Coding / Tech', 'Logistics & Crowd', 'Photography', 'Hospitality']
+const BRANCH_OPTIONS = ['CSE', 'AI & DS', 'CSM', 'CSC', 'CAI', 'CSD']
+const CAMPUS_OPTIONS = ['KIET', 'KIET+', 'KIEW']
+const RESIDENCE_OPTIONS = ['Hosteler', 'Dayscholar']
+const PROGRAM_OPTIONS = ['Diploma', 'B.Tech', 'MBA', 'MCA', 'M.Tech']
+
+const APP_STATUS_BADGE = {
+  applied: 'bg-[#EEF2FF] text-[#0B1A5C] border-[#2F5BFF]/20',
+  shortlisted: 'bg-[#2F5BFF]/12 text-[#2F5BFF] border-[#2F5BFF]/30',
+  selected: 'bg-[#D4F53C] text-[#0B0F14] border-[#0B0F14]/15',
+  waitlisted: 'bg-amber-100 text-[#0B0F14] border-amber-300',
+  rejected: 'bg-rose-100 text-rose-900 border-rose-200',
+}
 
 function cleanRoleTitle(roleName = '') {
-  return String(roleName)
-    .replace(/^\s*(?:[A-Z]{2,6}(?:_[A-Z0-9]+)*)\s*[·•\-–—:]+\s*/i, '')
-    .trim() || roleName
+  return (
+    String(roleName)
+      .replace(/^\s*(?:[A-Z]{2,6}(?:_[A-Z0-9]+)*)\s*[·•\-–—:]+\s*/i, '')
+      .trim() || roleName
+  )
 }
 
 function getRoleTrack(role) {
@@ -25,19 +40,6 @@ function getRoleTrack(role) {
     return 'perform'
   }
   return 'committee'
-}
-const SKILL_OPTIONS = ['Anchoring', 'Public Speaking', 'Canva / Design', 'Video Editing', 'Coding / Tech', 'Logistics & Crowd', 'Photography', 'Hospitality']
-const BRANCH_OPTIONS = ['CSE', 'AI & DS', 'CSM', 'CSC', 'CAI', 'CSD']
-const CAMPUS_OPTIONS = ['KIET', 'KIET+', 'KIEW']
-const RESIDENCE_OPTIONS = ['Hosteler', 'Dayscholar']
-const PROGRAM_OPTIONS = ['Diploma', 'B.Tech', 'MBA', 'MCA', 'M.Tech']
-
-const APP_STATUS_BADGE = {
-  applied: 'bg-[#EEF2FF] text-[#0B1A5C] border-[#2F5BFF]/20',
-  shortlisted: 'bg-[#2F5BFF]/12 text-[#2F5BFF] border-[#2F5BFF]/30',
-  selected: 'bg-[#D4F53C] text-[#0B0F14] border-[#0B0F14]/15',
-  waitlisted: 'bg-amber-100 text-[#0B0F14] border-amber-300',
-  rejected: 'bg-rose-100 text-rose-900 border-rose-200',
 }
 
 function normalizePhone(raw) {
@@ -83,6 +85,7 @@ export default function App() {
 
   // Portal tabs & data
   const [activeTab, setActiveTab] = useState('roles') // 'roles' | 'applications'
+  const [roleTrackFilter, setRoleTrackFilter] = useState('all') // 'all' | 'committee' | 'perform'
   const [events, setEvents] = useState([])
   const [myApps, setMyApps] = useState([])
   const [applyingRole, setApplyingRole] = useState(null)
@@ -261,7 +264,7 @@ export default function App() {
   }
 
   function toggleSkill(skill) {
-    setSkills(prev => prev.includes(skill) ? prev.filter(s => s !== skill) : [...prev, skill])
+    setSkills(prev => (prev.includes(skill) ? prev.filter(s => s !== skill) : [...prev, skill]))
   }
 
   function checkEligibility(role) {
@@ -291,16 +294,18 @@ export default function App() {
     const { data: statusResult, error } = await supabase.rpc('apply_for_role', {
       p_role_id: applyingRole.id,
       p_user_id: profile.id,
-      p_pitch: pitchNote.trim()
+      p_pitch: pitchNote.trim(),
     })
 
     setSubmitting(false)
     if (error) {
       alert(error.message.includes('duplicate') ? 'You already applied for this role!' : error.message)
     } else {
-      alert(statusResult === 'waitlisted'
-        ? 'Seats just filled! You have been added to the Waitlist.'
-        : 'Application submitted successfully!')
+      alert(
+        statusResult === 'waitlisted'
+          ? 'Seats just filled! You have been added to the Waitlist.'
+          : 'Application submitted successfully!'
+      )
       setApplyingRole(null)
       setPitchNote('')
       await refreshDashboardData(profile.id)
@@ -310,7 +315,7 @@ export default function App() {
   if (loading) {
     return (
       <div className="min-h-screen flex items-center justify-center text-[#0B1A5C] font-semibold">
-        Loading Campus Portal...
+        Loading KIET Volunteers Hub...
       </div>
     )
   }
@@ -486,6 +491,11 @@ export default function App() {
 
   // SCREEN 3: MAIN DASHBOARD (STUDENT VIEW + COMMITTEE ADMIN PANEL)
   const appliedRoleIds = new Set(myApps.map(a => a.role_id))
+  const hasVisibleEvents = events.some(event =>
+    (event.volunteer_roles || []).some(role =>
+      roleTrackFilter === 'all' ? true : getRoleTrack(role) === roleTrackFilter
+    )
+  )
 
   return (
     <div className="min-h-screen text-[#0B0F14]">
@@ -493,21 +503,26 @@ export default function App() {
       <header className="bg-white/95 backdrop-blur border-b border-[#0B1A5C]/12 sticky top-0 z-10">
         <div className="max-w-5xl mx-auto px-4 h-16 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 font-extrabold text-lg tracking-tight text-[#0B0F14]">
-            <span className="w-7 h-7 rounded-full bg-[#D4F53C] text-[#0B0F14] flex items-center justify-center">
+            <span className="w-7 h-7 rounded-full bg-[#D4F53C] text-[#0B0F14] flex items-center justify-center shrink-0">
               <Sparkles className="w-4 h-4" />
             </span>
-            <span>KIET's Volunteer Hub<span className="text-[#2F5BFF]">.</span></span>
+            <span className="truncate">
+              KIET Volunteers Hub<span className="text-[#2F5BFF]">.</span>
+            </span>
           </div>
 
-          <div className="flex items-center gap-2.5 sm:gap-3">
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
             {isAdmin && (
               <button
                 type="button"
                 onClick={() => setViewMode(prev => (prev === 'student' ? 'admin' : 'student'))}
-                className="px-3.5 py-1.5 rounded-full bg-[#2F5BFF] hover:bg-[#0B1A5C] text-white text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
+                className="px-3 sm:px-3.5 py-1.5 rounded-full bg-[#2F5BFF] hover:bg-[#0B1A5C] text-white text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
               >
                 <ShieldCheck className="w-4 h-4 text-[#D4F53C]" />
-                {viewMode === 'student' ? 'Open Admin Panel' : 'Back to Student View'}
+                <span className="hidden sm:inline">
+                  {viewMode === 'student' ? 'Open Admin Panel' : 'Back to Student View'}
+                </span>
+                <span className="sm:hidden">{viewMode === 'student' ? 'Admin' : 'Student'}</span>
               </button>
             )}
             <span className="hidden md:inline text-xs font-semibold text-[#0B1A5C]">
@@ -526,14 +541,16 @@ export default function App() {
               onClick={openEditProfile}
               className="px-3 py-1 rounded-full border border-[#0B1A5C]/20 bg-white hover:border-[#2F5BFF] text-[#0B1A5C] text-xs font-bold inline-flex items-center gap-1 transition cursor-pointer"
             >
-              <Pencil className="w-3.5 h-3.5" /> Edit Profile
+              <Pencil className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Edit Profile</span>
             </button>
             <button
               type="button"
               onClick={() => supabase.auth.signOut()}
               className="text-[#0B1A5C]/75 hover:text-rose-600 flex items-center gap-1 text-xs font-bold transition cursor-pointer"
             >
-              <LogOut className="w-4 h-4" /> Logout
+              <LogOut className="w-4 h-4" />
+              <span className="hidden sm:inline">Logout</span>
             </button>
           </div>
         </div>
@@ -584,7 +601,29 @@ export default function App() {
 
             {/* TAB 1: EVENT & ROLE FEED */}
             {activeTab === 'roles' && (
-              <div className="space-y-8">
+              <div className="space-y-6">
+                {/* Segmented Filter: Join a Committee vs Perform */}
+                <div className="flex flex-wrap items-center gap-2">
+                  {[
+                    { id: 'all', label: 'All Roles' },
+                    { id: 'committee', label: 'Join a Committee' },
+                    { id: 'perform', label: 'Perform' },
+                  ].map(tab => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setRoleTrackFilter(tab.id)}
+                      className={`px-4 py-2 rounded-full text-xs sm:text-sm font-bold border transition cursor-pointer ${
+                        roleTrackFilter === tab.id
+                          ? 'bg-[#0B1A5C] text-white border-[#0B1A5C]'
+                          : 'bg-white text-[#0B1A5C] border-[#0B1A5C]/15 hover:border-[#2F5BFF]'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+
                 {events.length === 0 ? (
                   <div className="bg-white rounded-3xl border border-dashed border-[#0B1A5C]/25 p-12 text-center">
                     <Briefcase className="w-10 h-10 text-[#2F5BFF] mx-auto mb-3" />
@@ -593,92 +632,118 @@ export default function App() {
                       Click <strong className="text-[#0B0F14]">Open Admin Panel</strong> above to publish your first event and volunteer roles.
                     </p>
                   </div>
+                ) : !hasVisibleEvents ? (
+                  <div className="bg-white rounded-3xl border border-dashed border-[#0B1A5C]/25 p-10 text-center">
+                    <p className="font-bold text-[#0B0F14]">
+                      No {roleTrackFilter === 'perform' ? 'performer' : 'committee'} roles open right now.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setRoleTrackFilter('all')}
+                      className="mt-3 px-4 py-1.5 rounded-full bg-[#EEF2FF] text-[#0B1A5C] text-xs font-bold cursor-pointer"
+                    >
+                      Show All Roles
+                    </button>
+                  </div>
                 ) : (
-                  events.map(event => (
-                    <section key={event.id} className="bg-white rounded-3xl border border-[#0B1A5C]/12 p-6 shadow-[0_12px_30px_rgba(11,15,20,0.04)]">
-                      <div className="flex flex-wrap items-center justify-between gap-2 mb-4 pb-4 border-b border-[#0B1A5C]/10">
-                        <div>
-                          <h2 className="text-xl font-extrabold tracking-tight text-[#0B0F14]">{event.title}</h2>
-                          <p className="text-[#0B1A5C]/75 text-sm mt-0.5">{event.description}</p>
+                  events.map(event => {
+                    const visibleRoles = (event.volunteer_roles || []).filter(role =>
+                      roleTrackFilter === 'all' ? true : getRoleTrack(role) === roleTrackFilter
+                    )
+
+                    if (visibleRoles.length === 0) return null
+
+                    return (
+                      <section
+                        key={event.id}
+                        className="bg-white rounded-3xl border border-[#0B1A5C]/12 p-6 shadow-[0_12px_30px_rgba(11,15,20,0.04)]"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2 mb-4 pb-4 border-b border-[#0B1A5C]/10">
+                          <div>
+                            <h2 className="text-xl font-extrabold tracking-tight text-[#0B0F14]">{event.title}</h2>
+                            <p className="text-[#0B1A5C]/75 text-sm mt-0.5">{event.description}</p>
+                          </div>
+                          <span className="font-mono-tag inline-flex items-center gap-1.5 text-xs font-semibold bg-[#EEF2FF] text-[#0B1A5C] px-3.5 py-1.5 rounded-full">
+                            <Calendar className="w-3.5 h-3.5 text-[#2F5BFF]" /> {event.event_date}
+                          </span>
                         </div>
-                        <span className="font-mono-tag inline-flex items-center gap-1.5 text-xs font-semibold bg-[#EEF2FF] text-[#0B1A5C] px-3.5 py-1.5 rounded-full">
-                          <Calendar className="w-3.5 h-3.5 text-[#2F5BFF]" /> {event.event_date}
-                        </span>
-                      </div>
 
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                        {event.volunteer_roles?.map(role => {
-                          const spotsLeft = Math.max(0, role.max_vacancies - role.filled_count)
-                          const isFull = spotsLeft === 0
-                          const alreadyApplied = appliedRoleIds.has(role.id)
-                          const { eligible, reason } = checkEligibility(role)
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                          {visibleRoles.map(role => {
+                            const spotsLeft = Math.max(0, role.max_vacancies - role.filled_count)
+                            const isFull = spotsLeft === 0
+                            const alreadyApplied = appliedRoleIds.has(role.id)
+                            const { eligible, reason } = checkEligibility(role)
 
-                          return (
-                            <div
-                              key={role.id}
-                              className="border border-[#0B1A5C]/12 rounded-2xl p-5 flex flex-col justify-between bg-[#F5F7FF]/45 hover:border-[#2F5BFF]/50 transition"
-                            >
-                              <div>
-                                <div className="flex items-start justify-between gap-2">
-                                  <h3 className="font-bold text-base text-[#0B0F14]">{role.role_name}</h3>
-                                  <span
-                                    className={`text-xs font-bold px-2.5 py-1 rounded-full shrink-0 ${
-                                      isFull
-                                        ? 'bg-amber-100 text-[#0B0F14]'
-                                        : 'bg-[#D4F53C] text-[#0B0F14]'
-                                    }`}
-                                  >
-                                    <Users className="w-3 h-3 inline mr-1" />
-                                    {isFull ? 'Waitlist Open' : `${spotsLeft} of ${role.max_vacancies} left`}
-                                  </span>
-                                </div>
-                                <p className="text-[#0B1A5C]/75 text-sm mt-2">{role.description}</p>
-
-                                <div className="flex flex-wrap gap-1.5 mt-3">
-                                  <span className="font-mono-tag text-[11px] bg-white text-[#0B1A5C] border border-[#0B1A5C]/12 px-2.5 py-0.5 rounded-full">
-                                    Year: {role.allowed_years?.join(', ') || 'All'}
-                                  </span>
-                                  {role.required_skill && (
-                                    <span className="text-[11px] font-semibold bg-[#EEF2FF] text-[#2F5BFF] border border-[#2F5BFF]/20 px-2.5 py-0.5 rounded-full">
-                                      Skill: {role.required_skill}
+                            return (
+                              <div
+                                key={role.id}
+                                className="border border-[#0B1A5C]/12 rounded-2xl p-5 flex flex-col justify-between bg-[#F5F7FF]/45 hover:border-[#2F5BFF]/50 transition"
+                              >
+                                <div>
+                                  <div className="flex items-start justify-between gap-2">
+                                    <h3 className="font-bold text-base text-[#0B0F14]">
+                                      {cleanRoleTitle(role.role_name)}
+                                    </h3>
+                                    <span
+                                      className={`text-xs font-bold px-2.5 py-1 rounded-full shrink-0 ${
+                                        isFull
+                                          ? 'bg-amber-100 text-[#0B0F14]'
+                                          : 'bg-[#D4F53C] text-[#0B0F14]'
+                                      }`}
+                                    >
+                                      <Users className="w-3 h-3 inline mr-1" />
+                                      {isFull ? 'Waitlist Open' : `${spotsLeft} of ${role.max_vacancies} left`}
                                     </span>
+                                  </div>
+                                  <p className="text-[#0B1A5C]/75 text-sm mt-2">{role.description}</p>
+
+                                  <div className="flex flex-wrap gap-1.5 mt-3">
+                                    <span className="font-mono-tag text-[11px] bg-white text-[#0B1A5C] border border-[#0B1A5C]/12 px-2.5 py-0.5 rounded-full">
+                                      Year: {role.allowed_years?.join(', ') || 'All'}
+                                    </span>
+                                    {role.required_skill && (
+                                      <span className="text-[11px] font-semibold bg-[#EEF2FF] text-[#2F5BFF] border border-[#2F5BFF]/20 px-2.5 py-0.5 rounded-full">
+                                        Skill: {role.required_skill}
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+
+                                <div className="mt-5 pt-3 border-t border-[#0B1A5C]/10">
+                                  {alreadyApplied ? (
+                                    <button
+                                      type="button"
+                                      disabled
+                                      className="w-full py-2 rounded-full bg-[#D4F53C]/45 text-[#0B0F14] font-bold text-xs flex items-center justify-center gap-1.5"
+                                    >
+                                      <CheckCircle2 className="w-4 h-4" /> Applied
+                                    </button>
+                                  ) : !eligible ? (
+                                    <button
+                                      type="button"
+                                      disabled
+                                      className="w-full py-2 rounded-full bg-[#EEF2FF] text-[#0B1A5C]/65 font-semibold text-xs flex items-center justify-center gap-1.5 cursor-not-allowed"
+                                    >
+                                      <Lock className="w-3.5 h-3.5" /> {reason}
+                                    </button>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleOpenApplyModal(role)}
+                                      className="w-full py-2.5 rounded-full bg-[#2F5BFF] hover:bg-[#0B1A5C] text-white font-bold text-xs transition cursor-pointer"
+                                    >
+                                      {isFull ? 'Join Waitlist' : 'Apply Now'}
+                                    </button>
                                   )}
                                 </div>
                               </div>
-
-                              <div className="mt-5 pt-3 border-t border-[#0B1A5C]/10">
-                                {alreadyApplied ? (
-                                  <button
-                                    type="button"
-                                    disabled
-                                    className="w-full py-2 rounded-full bg-[#D4F53C]/45 text-[#0B0F14] font-bold text-xs flex items-center justify-center gap-1.5"
-                                  >
-                                    <CheckCircle2 className="w-4 h-4" /> Applied
-                                  </button>
-                                ) : !eligible ? (
-                                  <button
-                                    type="button"
-                                    disabled
-                                    className="w-full py-2 rounded-full bg-[#EEF2FF] text-[#0B1A5C]/65 font-semibold text-xs flex items-center justify-center gap-1.5 cursor-not-allowed"
-                                  >
-                                    <Lock className="w-3.5 h-3.5" /> {reason}
-                                  </button>
-                                ) : (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleOpenApplyModal(role)}
-                                    className="w-full py-2.5 rounded-full bg-[#2F5BFF] hover:bg-[#0B1A5C] text-white font-bold text-xs transition cursor-pointer"
-                                  >
-                                    {isFull ? 'Join Waitlist' : 'Apply Now'}
-                                  </button>
-                                )}
-                              </div>
-                            </div>
-                          )
-                        })}
-                      </div>
-                    </section>
-                  ))
+                            )
+                          })}
+                        </div>
+                      </section>
+                    )
+                  })
                 )}
               </div>
             )}
@@ -697,7 +762,9 @@ export default function App() {
                       className="bg-white p-5 rounded-2xl border border-[#0B1A5C]/12 flex items-center justify-between gap-3"
                     >
                       <div>
-                        <h4 className="font-bold text-[#0B0F14]">{app.volunteer_roles?.role_name}</h4>
+                        <h4 className="font-bold text-[#0B0F14]">
+                          {cleanRoleTitle(app.volunteer_roles?.role_name)}
+                        </h4>
                         <p className="text-xs text-[#0B1A5C]/70 mt-0.5">
                           {app.volunteer_roles?.events?.title} •{' '}
                           <span className="font-mono-tag">{app.volunteer_roles?.events?.event_date}</span>
@@ -724,7 +791,7 @@ export default function App() {
         <div className="fixed inset-0 bg-[#0B0F14]/50 backdrop-blur-xs flex items-center justify-center p-4 z-50">
           <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-[#0B1A5C]/15">
             <h3 className="text-lg font-extrabold text-[#0B0F14]">
-              Apply for {applyingRole.role_name}<span className="text-[#2F5BFF]">.</span>
+              Apply for {cleanRoleTitle(applyingRole.role_name)}<span className="text-[#2F5BFF]">.</span>
             </h3>
             <p className="text-xs text-[#0B1A5C]/75 mt-1">
               Applying as <strong className="text-[#0B0F14]">{profile.full_name}</strong> ({profile.roll_no} • {profile.phone} • {profile.campus} • {profile.program} • Year {profile.year} {profile.branch})
@@ -739,28 +806,31 @@ export default function App() {
             <form onSubmit={handleApplySubmit} className="mt-4 space-y-4">
               <div>
                 <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-1.5">
-                  Why should we pick you? (Optional short note)
+                  Short Note / Experience (Optional)
                 </label>
                 <textarea
                   rows={3}
                   value={pitchNote}
                   onChange={e => setPitchNote(e.target.value)}
-                  placeholder="Mention any past event experience..."
+                  placeholder="Share why you'd be a great fit for this role..."
                   className="w-full px-3.5 py-2.5 rounded-xl border border-[#0B1A5C]/20 bg-[#F5F7FF] text-sm text-[#0B0F14] focus:bg-white focus:border-[#2F5BFF] focus:outline-none"
                 />
               </div>
               <div className="flex gap-2 justify-end">
                 <button
                   type="button"
-                  onClick={() => setApplyingRole(null)}
-                  className="px-4 py-2 text-xs font-bold text-[#0B1A5C] hover:bg-[#EEF2FF] rounded-full transition cursor-pointer"
+                  onClick={() => {
+                    setApplyingRole(null)
+                    setPitchNote('')
+                  }}
+                  className="px-4 py-2 text-xs font-bold text-[#0B1A5C] rounded-full hover:bg-[#EEF2FF] transition cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="px-5 py-2 text-xs font-extrabold bg-[#2F5BFF] hover:bg-[#0B1A5C] text-white rounded-full transition cursor-pointer"
+                  className="px-5 py-2 text-xs font-extrabold bg-[#2F5BFF] hover:bg-[#0B1A5C] disabled:opacity-60 text-white rounded-full transition cursor-pointer"
                 >
                   {submitting ? 'Submitting...' : 'Confirm Application'}
                 </button>
@@ -774,12 +844,9 @@ export default function App() {
       {editingProfile && (
         <div className="fixed inset-0 bg-[#0B0F14]/50 backdrop-blur-xs flex items-center justify-center p-4 z-50 overflow-y-auto">
           <div className="bg-white rounded-3xl max-w-lg w-full p-6 shadow-2xl border border-[#0B1A5C]/15 my-auto">
-            <h3 className="text-xl font-extrabold tracking-tight text-[#0B0F14]">
+            <h3 className="text-xl font-extrabold text-[#0B0F14]">
               Edit Volunteer Profile<span className="text-[#2F5BFF]">.</span>
             </h3>
-            <p className="text-xs text-[#0B1A5C]/75 mt-1">
-              Keep your mobile number, campus, program, stay type, academic year, branch, and skills up to date.
-            </p>
 
             {profileError && (
               <div className="mt-3 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 text-xs font-semibold">
@@ -790,33 +857,29 @@ export default function App() {
             <form onSubmit={handleUpdateProfile} className="mt-4 space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-1.5">
-                    Full Name
-                  </label>
+                  <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-1.5">Full Name</label>
                   <input
                     required
                     value={fullName}
                     onChange={e => setFullName(e.target.value)}
+                    placeholder="Full Name"
                     className="w-full px-3.5 py-2.5 rounded-xl border border-[#0B1A5C]/20 bg-[#F5F7FF] text-sm text-[#0B0F14] focus:bg-white focus:border-[#2F5BFF] focus:outline-none"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-1.5">
-                    Roll Number
-                  </label>
+                  <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-1.5">Roll Number</label>
                   <input
                     required
                     value={rollNo}
                     onChange={e => setRollNo(e.target.value)}
+                    placeholder="Roll Number"
                     className="font-mono-tag w-full px-3.5 py-2.5 rounded-xl border border-[#0B1A5C]/20 bg-[#F5F7FF] text-sm text-[#0B0F14] uppercase focus:bg-white focus:border-[#2F5BFF] focus:outline-none"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-1.5">
-                  Mobile Number
-                </label>
+                <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-1.5">Mobile Number</label>
                 <input
                   type="tel"
                   inputMode="numeric"
@@ -830,9 +893,7 @@ export default function App() {
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div>
-                  <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-1.5">
-                    Campus
-                  </label>
+                  <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-1.5">Campus</label>
                   <select
                     value={campus}
                     onChange={e => setCampus(e.target.value)}
@@ -842,9 +903,7 @@ export default function App() {
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-1.5">
-                    Program
-                  </label>
+                  <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-1.5">Program</label>
                   <select
                     value={program}
                     onChange={e => setProgram(e.target.value)}
@@ -854,9 +913,7 @@ export default function App() {
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-1.5">
-                    Stay Type
-                  </label>
+                  <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-1.5">Stay Type</label>
                   <select
                     value={residenceType}
                     onChange={e => setResidenceType(e.target.value)}
@@ -869,9 +926,7 @@ export default function App() {
 
               <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-1.5">
-                    Year of Study
-                  </label>
+                  <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-1.5">Year of Study</label>
                   <select
                     value={year}
                     onChange={e => setYear(e.target.value)}
@@ -884,9 +939,7 @@ export default function App() {
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-1.5">
-                    Branch
-                  </label>
+                  <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-1.5">Branch</label>
                   <select
                     value={branch}
                     onChange={e => setBranch(e.target.value)}
@@ -926,7 +979,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setEditingProfile(false)}
-                  className="px-4 py-2 text-xs font-bold text-[#0B1A5C] hover:bg-[#EEF2FF] rounded-full transition cursor-pointer"
+                  className="px-4 py-2 text-xs font-bold text-[#0B1A5C] rounded-full hover:bg-[#EEF2FF] transition cursor-pointer"
                 >
                   Cancel
                 </button>
