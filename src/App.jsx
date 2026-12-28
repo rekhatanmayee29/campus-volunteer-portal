@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { supabase } from './supabaseClient'
 import AdminPanel from './AdminPanel'
 import AuthView from './AuthView'
@@ -86,6 +86,29 @@ function getRoleTrack(role) {
   return isCommittee ? 'committee' : 'perform'
 }
 
+function getRemainingSeats(role, filledByRoleId = {}) {
+  const totalRaw = Number(role?.total_seats ?? role?.seats_total ?? role?.capacity ?? 0)
+  const total = Number.isFinite(totalRaw) && totalRaw > 0 ? totalRaw : 0
+
+  const hasExplicitFilled =
+    role?.filled_seats !== undefined &&
+    role?.filled_seats !== null &&
+    Number.isFinite(Number(role.filled_seats))
+
+  const fallbackFilled = Number(filledByRoleId?.[role?.id] ?? role?.selected_count ?? 0)
+  const filled = hasExplicitFilled
+    ? Number(role.filled_seats)
+    : Number.isFinite(fallbackFilled) && fallbackFilled > 0
+      ? fallbackFilled
+      : 0
+
+  return {
+    total,
+    filled,
+    left: Math.max(0, total - filled),
+  }
+}
+
 function normalizePhone(raw) {
   return String(raw || '').replace(/\D/g, '').slice(-10)
 }
@@ -115,9 +138,7 @@ function createEmptyMember(defaultBranch = 'AI & DS', defaultYear = 2) {
 }
 
 async function generateSlotNumber(offset = 0) {
-  const { data } = await supabase
-    .from('rangoli_slots')
-    .select('slot_id')
+  const { data } = await supabase.from('rangoli_slots').select('slot_id')
 
   let maxNum = 0
   for (const row of data || []) {
@@ -128,7 +149,7 @@ async function generateSlotNumber(offset = 0) {
   }
 
   const candidate = maxNum + 1 + offset
-  const nextNum = candidate > 999 ? (candidate % 999) || 1 : candidate
+  const nextNum = candidate > 999 ? candidate % 999 || 1 : candidate
   return String(nextNum).padStart(3, '0')
 }
 
@@ -161,6 +182,7 @@ export default function App() {
   const [showAgenda, setShowAgenda] = useState(false)
   const [events, setEvents] = useState([])
   const [myApps, setMyApps] = useState([])
+  const [filledByRoleId, setFilledByRoleId] = useState({})
 
   // Apply / Rangoli slot booking modal state
   const [applyingRole, setApplyingRole] = useState(null)
@@ -221,7 +243,7 @@ export default function App() {
 
   async function refreshDashboardData(userId = profile?.id || session?.user?.id) {
     if (!userId) return
-    await Promise.all([fetchEvents(), fetchMyApplications(userId)])
+    await Promise.all([fetchEvents(), fetchMyApplications(userId), fetchRoleOccupancy()])
   }
 
   async function fetchEvents() {
@@ -230,6 +252,22 @@ export default function App() {
       .select('*, volunteer_roles(*)')
       .order('event_date', { ascending: true })
     setEvents(data || [])
+  }
+
+  async function fetchRoleOccupancy() {
+    const { data, error } = await supabase
+      .from('applications')
+      .select('role_id, status')
+
+    if (error || !Array.isArray(data)) return
+
+    const counts = {}
+    for (const row of data) {
+      if (!row?.role_id) continue
+      if (row.status === 'rejected' || row.status === 'waitlisted') continue
+      counts[row.role_id] = (counts[row.role_id] || 0) + 1
+    }
+    setFilledByRoleId(counts)
   }
 
   async function fetchMyApplications(userId) {
@@ -538,6 +576,8 @@ export default function App() {
     }
   }
 
+  const appliedRoleIds = useMemo(() => new Set(myApps.map(a => a.role_id)), [myApps])
+
   if (loading) {
     return (
       <div className="min-h-screen flex items-center justify-center text-[#0B1A5C] font-semibold">
@@ -745,7 +785,6 @@ export default function App() {
     )
   }
 
-  const appliedRoleIds = new Set(myApps.map(a => a.role_id))
   const hasVisibleRoles =
     selectedTrack &&
     events.some(event =>
@@ -1023,7 +1062,7 @@ export default function App() {
 
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                           {filteredRoles.map(role => {
-                            const remaining = Math.max(0, role.total_seats - role.filled_seats)
+                            const { total, left } = getRemainingSeats(role, filledByRoleId)
                             const alreadyApplied = appliedRoleIds.has(role.id)
                             const eligibility = checkEligibility(role)
                             const isRangoli = isRangoliRole(role)
@@ -1040,12 +1079,12 @@ export default function App() {
                                     </h3>
                                     <span
                                       className={`font-mono-tag text-xs font-bold px-2.5 py-1 rounded-full shrink-0 ${
-                                        remaining > 0
+                                        left > 0
                                           ? 'bg-[#D4F53C] text-[#0B0F14]'
                                           : 'bg-amber-100 text-[#0B0F14]'
                                       }`}
                                     >
-                                      {remaining} of {role.total_seats} left
+                                      {left} of {total} left
                                     </span>
                                   </div>
 
@@ -1094,7 +1133,7 @@ export default function App() {
                                       onClick={() => handleOpenApplyModal(role)}
                                       className="px-4 py-2 rounded-full bg-[#2F5BFF] hover:bg-[#0B1A5C] disabled:opacity-50 text-white text-xs font-bold transition cursor-pointer"
                                     >
-                                      {remaining > 0 ? 'Apply Now' : 'Join Waitlist'}
+                                      {left > 0 ? 'Apply Now' : 'Join Waitlist'}
                                     </button>
                                   )}
                                 </div>
