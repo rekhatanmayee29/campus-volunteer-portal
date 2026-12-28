@@ -105,6 +105,7 @@ export default function App() {
   // Portal tabs & data
   const [activeTab, setActiveTab] = useState('roles') // 'roles' | 'applications'
   const [selectedTrack, setSelectedTrack] = useState(null) // 'committee' | 'perform' | null
+  const [showAgenda, setShowAgenda] = useState(false)
   const [events, setEvents] = useState([])
   const [myApps, setMyApps] = useState([])
   const [applyingRole, setApplyingRole] = useState(null)
@@ -618,17 +619,60 @@ export default function App() {
               </button>
             </div>
 
-            {/* TAB 1: SANKRANTHI SAMBARALU 2027 BAR + TWO BOXES */}
+            {/* TAB 1: SANKRANTHI SAMBARALU 2027 BAR + AGENDA + TWO BOXES */}
             {activeTab === 'roles' && (
               <div className="space-y-6">
-                {/* Event Title Bar */}
-                <div className="w-full bg-linear-to-r from-[#0B1A5C] to-[#2F5BFF] text-white rounded-2xl px-6 py-4 shadow-[0_10px_25px_rgba(11,26,92,0.16)] flex items-center justify-between gap-3">
-                  <h1 className="text-lg sm:text-2xl font-extrabold tracking-tight">
-                    Sankranthi Sambaralu 2027
-                  </h1>
-                  <span className="font-mono-tag text-xs font-bold bg-[#D4F53C] text-[#0B0F14] px-3 py-1 rounded-full shrink-0">
-                    2027-01-09
-                  </span>
+                {/* Event Title Bar + Collapsible Agenda */}
+                <div className="w-full bg-linear-to-r from-[#0B1A5C] to-[#2F5BFF] text-white rounded-2xl px-6 py-4 shadow-[0_10px_25px_rgba(11,26,92,0.16)] space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h1 className="text-lg sm:text-2xl font-extrabold tracking-tight">
+                        Sankranthi Sambaralu 2027
+                      </h1>
+                      <p className="text-xs text-white/80 mt-0.5">08 &amp; 09 January 2027</p>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setShowAgenda(prev => !prev)}
+                        className="text-xs font-bold bg-white/15 hover:bg-white/25 text-white border border-white/25 px-3.5 py-1.5 rounded-full transition cursor-pointer"
+                      >
+                        {showAgenda ? 'Hide Agenda' : 'View Agenda'}
+                      </button>
+                      <span className="font-mono-tag text-xs font-bold bg-[#D4F53C] text-[#0B0F14] px-3 py-1.5 rounded-full">
+                        08–09 Jan
+                      </span>
+                    </div>
+                  </div>
+
+                  {showAgenda && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-3 border-t border-white/15 text-xs">
+                      <div className="bg-white/10 rounded-xl p-3.5 space-y-1.5">
+                        <p className="font-mono-tag font-bold text-[#D4F53C] uppercase tracking-wider">
+                          08 January 2027
+                        </p>
+                        <p>
+                          <span className="font-semibold text-white/90">Early Morning (4.30 am – 6.30 am):</span> Bhogi Fire
+                        </p>
+                        <p>
+                          <span className="font-semibold text-white/90">Afternoon (3.00 pm – 4.30 pm):</span> Rangoli Competition
+                        </p>
+                      </div>
+
+                      <div className="bg-white/10 rounded-xl p-3.5 space-y-1.5">
+                        <p className="font-mono-tag font-bold text-[#D4F53C] uppercase tracking-wider">
+                          09 January 2027
+                        </p>
+                        <p>
+                          <span className="font-semibold text-white/90">Event Starts (9.00 am – 3.00 pm):</span> Main Celebrations
+                        </p>
+                        <p>
+                          <span className="font-semibold text-white/90">Kite Festival (3.00 pm – 5.00 pm):</span> Open Grounds
+                        </p>
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 {/* Two Boxes: Join a Committee | Perform */}
@@ -700,7 +744,7 @@ export default function App() {
                     {!hasVisibleRoles ? (
                       <div className="bg-white rounded-3xl border border-dashed border-[#0B1A5C]/25 p-10 text-center">
                         <p className="font-bold text-[#0B0F14]">
-                          No {selectedTrack === 'perform' ? 'performer' : 'committee'} roles open right now.
+                          No {selectedTrack === 'perform' ? 'dance / performer' : 'committee'} roles open right now.
                         </p>
                       </div>
                     ) : (
