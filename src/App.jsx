@@ -18,6 +18,18 @@ const APP_STATUS_BADGE = {
   rejected: 'bg-rose-100 text-rose-900 border-rose-200',
 }
 
+function isProfileComplete(profile) {
+  return Boolean(
+    profile?.full_name?.trim() &&
+      profile?.roll_no?.trim() &&
+      profile?.campus?.trim() &&
+      profile?.program?.trim() &&
+      profile?.residence_type?.trim() &&
+      profile?.branch?.trim() &&
+      Number(profile?.year) > 0
+  )
+}
+
 export default function App() {
   const [session, setSession] = useState(null)
   const [profile, setProfile] = useState(null)
@@ -33,6 +45,7 @@ export default function App() {
   const [year, setYear] = useState(2)
   const [branch, setBranch] = useState('AI & DS')
   const [skills, setSkills] = useState([])
+  const [setupError, setSetupError] = useState('')
 
   // Edit profile modal state
   const [editingProfile, setEditingProfile] = useState(false)
@@ -52,13 +65,13 @@ export default function App() {
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
       setSession(session)
-      if (session) loadUserData(session.user.id)
+      if (session) loadUserData(session.user)
       else setLoading(false)
     })
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
       setSession(session)
-      if (session) loadUserData(session.user.id)
+      if (session) loadUserData(session.user)
       else {
         setProfile(null)
         setViewMode('student')
@@ -69,12 +82,24 @@ export default function App() {
     return () => subscription.unsubscribe()
   }, [])
 
-  async function loadUserData(userId) {
+  async function loadUserData(user) {
     setLoading(true)
-    const { data: prof } = await supabase.from('profiles').select('*').eq('id', userId).single()
+    const { data: prof } = await supabase.from('profiles').select('*').eq('id', user.id).maybeSingle()
     setProfile(prof || null)
+
+    if (!prof || !isProfileComplete(prof)) {
+      setFullName(prof?.full_name || user?.user_metadata?.full_name || '')
+      setRollNo(prof?.roll_no || '')
+      setCampus(prof?.campus || 'KIET')
+      setProgram(prof?.program || 'B.Tech')
+      setResidenceType(prof?.residence_type || 'Dayscholar')
+      setYear(prof?.year || 2)
+      setBranch(prof?.branch || 'AI & DS')
+      setSkills(Array.isArray(prof?.skills) ? prof.skills : [])
+    }
+
     if (prof) {
-      await refreshDashboardData(userId)
+      await refreshDashboardData(user.id)
     }
     setLoading(false)
   }
@@ -103,25 +128,40 @@ export default function App() {
 
   async function handleSaveProfile(e) {
     e.preventDefault()
+    setSetupError('')
+
+    const cleanName = fullName.trim()
+    const cleanRoll = rollNo.trim().toUpperCase()
+    if (!cleanName || !cleanRoll) {
+      setSetupError('Full Name and Roll Number are required.')
+      return
+    }
+
+    setSavingProfile(true)
     const { data, error } = await supabase
       .from('profiles')
-      .insert([{
-        id: session.user.id,
-        email: session.user.email,
-        full_name: fullName.trim(),
-        roll_no: rollNo.trim().toUpperCase(),
-        campus,
-        program,
-        residence_type: residenceType,
-        year: Number(year),
-        branch,
-        skills
-      }])
+      .upsert(
+        {
+          id: session.user.id,
+          email: session.user.email,
+          full_name: cleanName,
+          roll_no: cleanRoll,
+          campus,
+          program,
+          residence_type: residenceType,
+          year: Number(year),
+          branch,
+          skills,
+        },
+        { onConflict: 'id' }
+      )
       .select()
       .single()
 
+    setSavingProfile(false)
+
     if (error) {
-      alert(error.message)
+      setSetupError(error.message)
     } else {
       setProfile(data)
       await refreshDashboardData(session.user.id)
@@ -178,9 +218,8 @@ export default function App() {
     setSkills(prev => prev.includes(skill) ? prev.filter(s => s !== skill) : [...prev, skill])
   }
 
-  // Eligibility checker (year & branch enforce eligibility; required_skill is shown as a preference)
   function checkEligibility(role) {
-    if (!profile) return { eligible: false, reason: 'Complete profile first' }
+    if (!isProfileComplete(profile)) return { eligible: false, reason: 'Complete profile first' }
     if (role.allowed_years?.length && !role.allowed_years.includes(profile.year)) {
       return { eligible: false, reason: `Open only to Year ${role.allowed_years.join(', ')}` }
     }
@@ -190,9 +229,17 @@ export default function App() {
     return { eligible: true, reason: '' }
   }
 
+  function handleOpenApplyModal(role) {
+    if (!isProfileComplete(profile)) {
+      openEditProfile()
+      return
+    }
+    setApplyingRole(role)
+  }
+
   async function handleApplySubmit(e) {
     e.preventDefault()
-    if (!applyingRole) return
+    if (!applyingRole || !isProfileComplete(profile)) return
     setSubmitting(true)
 
     const { data: statusResult, error } = await supabase.rpc('apply_for_role', {
@@ -222,25 +269,40 @@ export default function App() {
     )
   }
 
-  // SCREEN 1: SLIDING LOGIN / SIGN UP VIEW
+  // SCREEN 1: LOGIN / SIGN UP VIEW
   if (!session) {
     return <AuthView />
   }
 
-  // SCREEN 2: ONE-TIME PROFILE SETUP
-  if (!profile) {
+  // SCREEN 2: MANDATORY PROFILE SETUP POPUP / GATE BEFORE SELECTING ANY ROLE
+  if (!isProfileComplete(profile)) {
     return (
-      <div className="min-h-screen flex items-center justify-center p-4">
-        <div className="max-w-lg w-full bg-white rounded-3xl shadow-[0_20px_50px_rgba(11,15,20,0.08)] border border-[#0B1A5C]/12 p-8">
-          <span className="font-mono-tag inline-flex items-center text-[11px] font-semibold uppercase tracking-[0.08em] text-[#0B1A5C] bg-[#EEF2FF] px-3 py-1 rounded-full mb-3">
-            Step 1 of 1
-          </span>
+      <div className="fixed inset-0 z-50 bg-[#0B0F14]/55 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+        <div className="max-w-lg w-full bg-white rounded-3xl shadow-[0_20px_50px_rgba(11,15,20,0.18)] border border-[#0B1A5C]/12 p-8 my-auto">
+          <div className="flex items-center justify-between gap-2 mb-3">
+            <span className="font-mono-tag inline-flex items-center text-[11px] font-semibold uppercase tracking-[0.08em] text-[#0B1A5C] bg-[#EEF2FF] px-3 py-1 rounded-full">
+              Required Before Role Selection
+            </span>
+            <button
+              type="button"
+              onClick={() => supabase.auth.signOut()}
+              className="text-xs font-bold text-[#0B1A5C]/70 hover:text-rose-600 cursor-pointer"
+            >
+              Logout
+            </button>
+          </div>
           <h2 className="text-2xl font-extrabold tracking-tight text-[#0B0F14]">
             Complete Your Volunteer Profile<span className="text-[#2F5BFF]">.</span>
           </h2>
-          <p className="text-[#0B1A5C]/75 text-sm mt-1 mb-6">
-            Fill this once—it auto-fills for every future college event.
+          <p className="text-[#0B1A5C]/75 text-sm mt-1 mb-5">
+            Fill your details once so committees know who is applying for Committee or Performer roles.
           </p>
+
+          {setupError && (
+            <div className="mb-4 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 text-xs font-semibold">
+              {setupError}
+            </div>
+          )}
 
           <form onSubmit={handleSaveProfile} className="space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -352,9 +414,10 @@ export default function App() {
 
             <button
               type="submit"
-              className="w-full bg-linear-to-r from-[#0B1A5C] to-[#2F5BFF] hover:brightness-105 text-white font-extrabold text-sm py-3 rounded-full mt-2 shadow-[0_8px_20px_rgba(47,91,255,0.24)] transition cursor-pointer"
+              disabled={savingProfile}
+              className="w-full bg-linear-to-r from-[#0B1A5C] to-[#2F5BFF] hover:brightness-105 disabled:opacity-60 text-white font-extrabold text-sm py-3 rounded-full mt-2 shadow-[0_8px_20px_rgba(47,91,255,0.24)] transition cursor-pointer"
             >
-              Save Profile & Explore Roles
+              {savingProfile ? 'Saving Profile...' : 'Save Profile & Explore Roles'}
             </button>
           </form>
         </div>
@@ -512,7 +575,6 @@ export default function App() {
                                 </div>
                                 <p className="text-[#0B1A5C]/75 text-sm mt-2">{role.description}</p>
 
-                                {/* Eligibility & Preference Tags */}
                                 <div className="flex flex-wrap gap-1.5 mt-3">
                                   <span className="font-mono-tag text-[11px] bg-white text-[#0B1A5C] border border-[#0B1A5C]/12 px-2.5 py-0.5 rounded-full">
                                     Year: {role.allowed_years?.join(', ') || 'All'}
@@ -545,7 +607,7 @@ export default function App() {
                                 ) : (
                                   <button
                                     type="button"
-                                    onClick={() => setApplyingRole(role)}
+                                    onClick={() => handleOpenApplyModal(role)}
                                     className="w-full py-2.5 rounded-full bg-[#2F5BFF] hover:bg-[#0B1A5C] text-white font-bold text-xs transition cursor-pointer"
                                   >
                                     {isFull ? 'Join Waitlist' : 'Apply Now'}
@@ -606,7 +668,7 @@ export default function App() {
               Apply for {applyingRole.role_name}<span className="text-[#2F5BFF]">.</span>
             </h3>
             <p className="text-xs text-[#0B1A5C]/75 mt-1">
-              Applying as <strong className="text-[#0B0F14]">{profile.full_name}</strong> ({profile.roll_no} • {profile.campus ? `${profile.campus} • ` : ''}{profile.program ? `${profile.program} • ` : ''}Year {profile.year} {profile.branch})
+              Applying as <strong className="text-[#0B0F14]">{profile.full_name}</strong> ({profile.roll_no} • {profile.campus} • {profile.program} • Year {profile.year} {profile.branch})
             </p>
 
             {applyingRole.required_skill && !profile.skills?.includes(applyingRole.required_skill) && (
@@ -651,8 +713,8 @@ export default function App() {
 
       {/* EDIT PROFILE MODAL */}
       {editingProfile && (
-        <div className="fixed inset-0 bg-[#0B0F14]/50 backdrop-blur-xs flex items-center justify-center p-4 z-50">
-          <div className="bg-white rounded-3xl max-w-lg w-full p-6 shadow-2xl border border-[#0B1A5C]/15">
+        <div className="fixed inset-0 bg-[#0B0F14]/50 backdrop-blur-xs flex items-center justify-center p-4 z-50 overflow-y-auto">
+          <div className="bg-white rounded-3xl max-w-lg w-full p-6 shadow-2xl border border-[#0B1A5C]/15 my-auto">
             <h3 className="text-xl font-extrabold tracking-tight text-[#0B0F14]">
               Edit Volunteer Profile<span className="text-[#2F5BFF]">.</span>
             </h3>
@@ -702,9 +764,7 @@ export default function App() {
                     onChange={e => setCampus(e.target.value)}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-[#0B1A5C]/20 bg-white text-sm text-[#0B0F14] focus:border-[#2F5BFF] focus:outline-none"
                   >
-                    {CAMPUS_OPTIONS.map(c => (
-                      <option key={c} value={c}>{c}</option>
-                    ))}
+                    {CAMPUS_OPTIONS.map(c => <option key={c} value={c}>{c}</option>)}
                   </select>
                 </div>
                 <div>
@@ -716,9 +776,7 @@ export default function App() {
                     onChange={e => setProgram(e.target.value)}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-[#0B1A5C]/20 bg-white text-sm text-[#0B0F14] focus:border-[#2F5BFF] focus:outline-none"
                   >
-                    {PROGRAM_OPTIONS.map(p => (
-                      <option key={p} value={p}>{p}</option>
-                    ))}
+                    {PROGRAM_OPTIONS.map(p => <option key={p} value={p}>{p}</option>)}
                   </select>
                 </div>
                 <div>
@@ -730,9 +788,7 @@ export default function App() {
                     onChange={e => setResidenceType(e.target.value)}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-[#0B1A5C]/20 bg-white text-sm text-[#0B0F14] focus:border-[#2F5BFF] focus:outline-none"
                   >
-                    {RESIDENCE_OPTIONS.map(r => (
-                      <option key={r} value={r}>{r}</option>
-                    ))}
+                    {RESIDENCE_OPTIONS.map(r => <option key={r} value={r}>{r}</option>)}
                   </select>
                 </div>
               </div>
@@ -762,9 +818,7 @@ export default function App() {
                     onChange={e => setBranch(e.target.value)}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-[#0B1A5C]/20 bg-white text-sm text-[#0B0F14] focus:border-[#2F5BFF] focus:outline-none"
                   >
-                    {BRANCH_OPTIONS.map(b => (
-                      <option key={b} value={b}>{b}</option>
-                    ))}
+                    {BRANCH_OPTIONS.map(b => <option key={b} value={b}>{b}</option>)}
                   </select>
                 </div>
               </div>
@@ -805,7 +859,7 @@ export default function App() {
                 <button
                   type="submit"
                   disabled={savingProfile}
-                  className="px-5 py-2 text-xs font-extrabold bg-linear-to-r from-[#0B1A5C] to-[#2F5BFF] text-white rounded-full transition cursor-pointer disabled:opacity-60"
+                  className="px-5 py-2 text-xs font-extrabold bg-[#2F5BFF] hover:bg-[#0B1A5C] disabled:opacity-60 text-white rounded-full transition cursor-pointer"
                 >
                   {savingProfile ? 'Saving...' : 'Save Changes'}
                 </button>
