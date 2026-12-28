@@ -2,13 +2,38 @@ import { useState, useEffect } from 'react'
 import { supabase } from './supabaseClient'
 import AdminPanel from './AdminPanel'
 import AuthView from './AuthView'
-import { Lock, CheckCircle2, Users, Calendar, Briefcase, LogOut, Sparkles, Clock, ShieldCheck, Pencil, Music, Ticket, Plus, Trash2 } from 'lucide-react'
+import {
+  CheckCircle2,
+  Users,
+  Calendar,
+  Briefcase,
+  LogOut,
+  Sparkles,
+  Clock,
+  ShieldCheck,
+  Pencil,
+  Music,
+  Ticket,
+  Plus,
+  Trash2,
+  Palette,
+} from 'lucide-react'
 
-const SKILL_OPTIONS = ['Anchoring', 'Public Speaking', 'Canva / Design', 'Video Editing', 'Coding / Tech', 'Logistics & Crowd', 'Photography', 'Hospitality']
+const SKILL_OPTIONS = [
+  'Anchoring',
+  'Public Speaking',
+  'Canva / Design',
+  'Video Editing',
+  'Coding / Tech',
+  'Logistics & Crowd',
+  'Photography',
+  'Hospitality',
+]
 const BRANCH_OPTIONS = ['CSE', 'AI & DS', 'CSM', 'CSC', 'CAI', 'CSD']
 const CAMPUS_OPTIONS = ['KIET', 'KIET+', 'KIEW']
 const RESIDENCE_OPTIONS = ['Hosteler', 'Dayscholar']
 const PROGRAM_OPTIONS = ['Diploma', 'B.Tech', 'MBA', 'MCA', 'M.Tech']
+const YEAR_OPTIONS = [1, 2, 3, 4]
 
 const COMMITTEE_KEYWORDS = [
   'logistics',
@@ -80,7 +105,13 @@ function isProfileComplete(profile) {
 }
 
 function createEmptyMember(defaultBranch = 'AI & DS', defaultYear = 2) {
-  return { full_name: '', roll_no: '', phone: '', branch: defaultBranch, year: defaultYear }
+  return {
+    full_name: '',
+    year: Number(defaultYear) || 2,
+    branch: defaultBranch || 'AI & DS',
+    roll_no: '',
+    phone: '',
+  }
 }
 
 function generateSlotNumber() {
@@ -141,7 +172,9 @@ export default function App() {
       else setLoading(false)
     })
 
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
       setSession(session)
       if (session) loadUserData(session.user)
       else {
@@ -197,6 +230,14 @@ export default function App() {
       .eq('user_id', userId)
       .order('applied_at', { ascending: false })
     setMyApps(data || [])
+  }
+
+  function findRangoliRole() {
+    for (const ev of events) {
+      const match = (ev.volunteer_roles || []).find(r => isRangoliRole(r))
+      if (match) return match
+    }
+    return null
   }
 
   async function handleSaveProfile(e) {
@@ -309,6 +350,8 @@ export default function App() {
 
   function checkEligibility(role) {
     if (!isProfileComplete(profile)) return { eligible: false, reason: 'Complete profile first' }
+    // Rangoli is open independently to anyone who completed their profile
+    if (isRangoliRole(role)) return { eligible: true, reason: '' }
     if (role.allowed_years?.length && !role.allowed_years.includes(profile.year)) {
       return { eligible: false, reason: `Open only to Year ${role.allowed_years.join(', ')}` }
     }
@@ -323,7 +366,8 @@ export default function App() {
       openEditProfile()
       return
     }
-    setApplyingRole(role)
+    const targetRole = role || findRangoliRole() || { id: 'rangoli-direct', role_name: 'Rangoli Competition' }
+    setApplyingRole(targetRole)
     setPitchNote('')
     setRegistrationMode('solo')
     setTeamName('')
@@ -349,18 +393,31 @@ export default function App() {
     setTeamMembers(prev => (prev.length <= 1 ? prev : prev.filter((_, idx) => idx !== index)))
   }
 
-  async function attachUniqueSlotAndTeamDetails(roleId, userId, isRangoli) {
-    const cleanedMembers =
-      isRangoli && registrationMode === 'team'
-        ? teamMembers.map(m => ({
-            full_name: m.full_name.trim(),
-            roll_no: m.roll_no.trim().toUpperCase(),
-            phone: normalizePhone(m.phone),
-            branch: m.branch,
-            year: Number(m.year),
-          }))
-        : []
+  async function saveRangoliSlotIndependent(cleanedMembers, pitch) {
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const candidateSlot = generateSlotNumber()
+      const { error } = await supabase.from('rangoli_slots').insert({
+        slot_id: candidateSlot,
+        user_id: profile.id,
+        registration_mode: registrationMode,
+        team_name: registrationMode === 'team' ? teamName.trim() : null,
+        lead_name: profile.full_name.trim(),
+        lead_roll_no: profile.roll_no.trim().toUpperCase(),
+        lead_branch: profile.branch,
+        lead_year: Number(profile.year),
+        lead_phone: normalizePhone(profile.phone),
+        team_members: cleanedMembers,
+        pitch: pitch || null,
+        event_date: '2027-01-08',
+      })
 
+      if (!error) return candidateSlot
+      if (error.code !== '23505') throw error
+    }
+    throw new Error('Could not assign a unique Rangoli slot number. Please try again.')
+  }
+
+  async function attachUniqueSlotAndTeamDetails(roleId, userId, isRangoli, cleanedMembers) {
     const payloadBase = {
       registration_mode: isRangoli ? registrationMode : 'solo',
       team_name: isRangoli && registrationMode === 'team' ? teamName.trim() : null,
@@ -396,54 +453,86 @@ export default function App() {
     if (!applyingRole || !isProfileComplete(profile)) return
     setApplyError('')
 
-    const isRangoli = isRangoliRole(applyingRole)
+    const isRangoli = isRangoliRole(applyingRole) || applyingRole.id === 'rangoli-direct'
+    const cleanedMembers =
+      isRangoli && registrationMode === 'team'
+        ? teamMembers.map(m => ({
+            full_name: m.full_name.trim(),
+            year: Number(m.year),
+            branch: m.branch,
+            roll_no: m.roll_no.trim().toUpperCase(),
+            phone: normalizePhone(m.phone),
+          }))
+        : []
+
     if (isRangoli && registrationMode === 'team') {
       if (!teamName.trim()) {
         setApplyError('Please enter a Team Name.')
         return
       }
-      const hasInvalidMember = teamMembers.some(
-        m => !m.full_name.trim() || !m.roll_no.trim() || normalizePhone(m.phone).length !== 10
+      const hasInvalidMember = cleanedMembers.some(
+        m => !m.full_name || !m.roll_no || !m.branch || !m.year
       )
       if (hasInvalidMember) {
-        setApplyError('Enter Name, Roll Number, and a 10-digit Mobile Number for every teammate.')
+        setApplyError('Enter Name, Year, Branch, and Roll Number for every teammate.')
         return
       }
     }
 
     setSubmitting(true)
 
-    const { data: statusResult, error } = await supabase.rpc('apply_for_role', {
-      p_role_id: applyingRole.id,
-      p_user_id: profile.id,
-      p_pitch: pitchNote.trim(),
-    })
-
-    if (error) {
-      setSubmitting(false)
-      setApplyError(error.message.includes('duplicate') ? 'You already booked a slot for this role!' : error.message)
-      return
-    }
-
     try {
-      const slotNumber = await attachUniqueSlotAndTeamDetails(applyingRole.id, profile.id, isRangoli)
+      if (isRangoli) {
+        const slotNumber = await saveRangoliSlotIndependent(cleanedMembers, pitchNote.trim())
+
+        // Best-effort sync to applications if a Rangoli role exists in DB and user hasn't applied to it yet
+        if (applyingRole.id !== 'rangoli-direct' && !appliedRoleIds.has(applyingRole.id)) {
+          const { error: rpcErr } = await supabase.rpc('apply_for_role', {
+            p_role_id: applyingRole.id,
+            p_user_id: profile.id,
+            p_pitch: pitchNote.trim(),
+          })
+          if (!rpcErr) {
+            await attachUniqueSlotAndTeamDetails(applyingRole.id, profile.id, true, cleanedMembers)
+          }
+        }
+
+        setSubmitting(false)
+        await refreshDashboardData(profile.id)
+        setBookedSlotNumber(slotNumber)
+        return
+      }
+
+      const { data: statusResult, error } = await supabase.rpc('apply_for_role', {
+        p_role_id: applyingRole.id,
+        p_user_id: profile.id,
+        p_pitch: pitchNote.trim(),
+      })
+
+      if (error) {
+        setSubmitting(false)
+        setApplyError(
+          error.message.includes('duplicate')
+            ? 'You already applied for this role!'
+            : error.message
+        )
+        return
+      }
+
+      await attachUniqueSlotAndTeamDetails(applyingRole.id, profile.id, false, [])
       setSubmitting(false)
       await refreshDashboardData(profile.id)
 
-      if (slotNumber) {
-        setBookedSlotNumber(slotNumber)
-      } else {
-        alert(
-          statusResult === 'waitlisted'
-            ? 'Seats just filled! You have been added to the Waitlist.'
-            : 'Application submitted successfully!'
-        )
-        setApplyingRole(null)
-        setPitchNote('')
-      }
+      alert(
+        statusResult === 'waitlisted'
+          ? 'Seats just filled! You have been added to the Waitlist.'
+          : 'Application submitted successfully!'
+      )
+      setApplyingRole(null)
+      setPitchNote('')
     } catch (err) {
       setSubmitting(false)
-      setApplyError(err?.message || 'Booking saved, but failed to assign slot number.')
+      setApplyError(err?.message || 'Submission failed. Please try again.')
     }
   }
 
@@ -479,7 +568,7 @@ export default function App() {
             Complete Your Volunteer Profile<span className="text-[#2F5BFF]">.</span>
           </h2>
           <p className="text-[#0B1A5C]/75 text-sm mt-1 mb-5">
-            Fill your details once so committees know who is applying for Committee or Performer roles.
+            Fill your details once so committees know who is applying for Committee, Performer, or Rangoli slots.
           </p>
 
           {setupError && (
@@ -491,7 +580,9 @@ export default function App() {
           <form onSubmit={handleSaveProfile} className="space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-1.5">Full Name</label>
+                <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-1.5">
+                  Full Name
+                </label>
                 <input
                   required
                   value={fullName}
@@ -501,7 +592,9 @@ export default function App() {
                 />
               </div>
               <div>
-                <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-1.5">Roll Number</label>
+                <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-1.5">
+                  Roll Number
+                </label>
                 <input
                   required
                   value={rollNo}
@@ -513,7 +606,9 @@ export default function App() {
             </div>
 
             <div>
-              <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-1.5">Mobile Number</label>
+              <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-1.5">
+                Mobile Number
+              </label>
               <input
                 type="tel"
                 inputMode="numeric"
@@ -527,40 +622,60 @@ export default function App() {
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div>
-                <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-1.5">Campus</label>
+                <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-1.5">
+                  Campus
+                </label>
                 <select
                   value={campus}
                   onChange={e => setCampus(e.target.value)}
                   className="w-full px-3.5 py-2.5 rounded-xl border border-[#0B1A5C]/20 bg-white text-sm text-[#0B0F14] focus:border-[#2F5BFF] focus:outline-none"
                 >
-                  {CAMPUS_OPTIONS.map(c => <option key={c} value={c}>{c}</option>)}
+                  {CAMPUS_OPTIONS.map(c => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-1.5">Program</label>
+                <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-1.5">
+                  Program
+                </label>
                 <select
                   value={program}
                   onChange={e => setProgram(e.target.value)}
                   className="w-full px-3.5 py-2.5 rounded-xl border border-[#0B1A5C]/20 bg-white text-sm text-[#0B0F14] focus:border-[#2F5BFF] focus:outline-none"
                 >
-                  {PROGRAM_OPTIONS.map(p => <option key={p} value={p}>{p}</option>)}
+                  {PROGRAM_OPTIONS.map(p => (
+                    <option key={p} value={p}>
+                      {p}
+                    </option>
+                  ))}
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-1.5">Stay Type</label>
+                <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-1.5">
+                  Stay Type
+                </label>
                 <select
                   value={residenceType}
                   onChange={e => setResidenceType(e.target.value)}
                   className="w-full px-3.5 py-2.5 rounded-xl border border-[#0B1A5C]/20 bg-white text-sm text-[#0B0F14] focus:border-[#2F5BFF] focus:outline-none"
                 >
-                  {RESIDENCE_OPTIONS.map(r => <option key={r} value={r}>{r}</option>)}
+                  {RESIDENCE_OPTIONS.map(r => (
+                    <option key={r} value={r}>
+                      {r}
+                    </option>
+                  ))}
                 </select>
               </div>
             </div>
 
             <div className="grid grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-1.5">Year of Study</label>
+                <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-1.5">
+                  Year of Study
+                </label>
                 <select
                   value={year}
                   onChange={e => setYear(e.target.value)}
@@ -573,13 +688,19 @@ export default function App() {
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-1.5">Branch</label>
+                <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-1.5">
+                  Branch
+                </label>
                 <select
                   value={branch}
                   onChange={e => setBranch(e.target.value)}
                   className="w-full px-3.5 py-2.5 rounded-xl border border-[#0B1A5C]/20 bg-white text-sm text-[#0B0F14] focus:border-[#2F5BFF] focus:outline-none"
                 >
-                  {BRANCH_OPTIONS.map(b => <option key={b} value={b}>{b}</option>)}
+                  {BRANCH_OPTIONS.map(b => (
+                    <option key={b} value={b}>
+                      {b}
+                    </option>
+                  ))}
                 </select>
               </div>
             </div>
@@ -783,11 +904,12 @@ export default function App() {
                   )}
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                {/* 3-Card Row: Join a Committee, Perform, Book Rangoli Slot */}
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                   <button
                     type="button"
                     onClick={() => setSelectedTrack('committee')}
-                    className={`text-left rounded-3xl p-6 border-2 transition cursor-pointer flex items-center gap-4 ${
+                    className={`text-left rounded-3xl p-5 border-2 transition cursor-pointer flex items-center gap-4 ${
                       selectedTrack === 'committee'
                         ? 'bg-[#0B1A5C] text-white border-[#0B1A5C] shadow-lg'
                         : 'bg-white text-[#0B0F14] border-[#0B1A5C]/12 hover:border-[#2F5BFF]'
@@ -817,7 +939,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setSelectedTrack('perform')}
-                    className={`text-left rounded-3xl p-6 border-2 transition cursor-pointer flex items-center gap-4 ${
+                    className={`text-left rounded-3xl p-5 border-2 transition cursor-pointer flex items-center gap-4 ${
                       selectedTrack === 'perform'
                         ? 'bg-[#0B1A5C] text-white border-[#0B1A5C] shadow-lg'
                         : 'bg-white text-[#0B0F14] border-[#0B1A5C]/12 hover:border-[#2F5BFF]'
@@ -843,160 +965,180 @@ export default function App() {
                       </p>
                     </div>
                   </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleOpenApplyModal(findRangoliRole())}
+                    className="text-left rounded-3xl p-5 border-2 transition cursor-pointer flex items-center gap-4 bg-white text-[#0B0F14] border-[#0B1A5C]/12 hover:border-[#2F5BFF]"
+                  >
+                    <span className="w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 bg-[#EEF2FF] text-[#2F5BFF]">
+                      <Palette className="w-6 h-6" />
+                    </span>
+                    <div>
+                      <h2 className="text-lg font-extrabold">Book Rangoli Slot</h2>
+                      <p className="text-xs mt-0.5 text-[#0B1A5C]/70">
+                        8th Jan 2027 • Open to everyone (Solo or Team) with unique slot ID
+                      </p>
+                    </div>
+                  </button>
                 </div>
 
-                {selectedTrack && (
-                  <div className="space-y-6 pt-2">
-                    {!hasVisibleRoles ? (
-                      <div className="bg-white rounded-3xl border border-dashed border-[#0B1A5C]/25 p-10 text-center">
-                        <p className="font-bold text-[#0B0F14]">
-                          No {selectedTrack === 'perform' ? 'performer' : 'committee'} roles open right now.
-                        </p>
-                      </div>
-                    ) : (
-                      events.map(event => {
-                        const visibleRoles = (event.volunteer_roles || []).filter(
-                          role => getRoleTrack(role) === selectedTrack
-                        )
-                        if (visibleRoles.length === 0) return null
-
-                        return (
-                          <section
-                            key={event.id}
-                            className="bg-white rounded-3xl border border-[#0B1A5C]/12 p-6 shadow-[0_12px_30px_rgba(11,15,20,0.04)]"
-                          >
-                            <div className="flex flex-wrap items-center justify-between gap-2 mb-4 pb-4 border-b border-[#0B1A5C]/10">
-                              <div>
-                                <h2 className="text-xl font-extrabold tracking-tight text-[#0B0F14]">
-                                  {selectedTrack === 'perform' ? 'Perform' : 'Join a Committee'}
-                                </h2>
-                                <p className="text-[#0B1A5C]/75 text-sm mt-0.5">{event.title}</p>
-                              </div>
-                              <span className="font-mono-tag inline-flex items-center gap-1.5 text-xs font-semibold bg-[#EEF2FF] text-[#0B1A5C] px-3.5 py-1.5 rounded-full">
-                                <Calendar className="w-3.5 h-3.5 text-[#2F5BFF]" /> {event.event_date}
-                              </span>
-                            </div>
-
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                              {visibleRoles.map(role => {
-                                const title = cleanRoleTitle(role.role_name)
-                                const isRangoli = isRangoliRole(role)
-                                const effectiveMax = /bommalu\s*koluvu/i.test(title) ? 4 : role.max_vacancies
-                                const spotsLeft = Math.max(0, effectiveMax - role.filled_count)
-                                const isFull = spotsLeft === 0
-                                const alreadyApplied = appliedRoleIds.has(role.id)
-                                const { eligible, reason } = checkEligibility(role)
-
-                                return (
-                                  <div
-                                    key={role.id}
-                                    className="border border-[#0B1A5C]/12 rounded-2xl p-5 flex flex-col justify-between bg-[#F5F7FF]/45 hover:border-[#2F5BFF]/50 transition"
-                                  >
-                                    <div>
-                                      <div className="flex items-start justify-between gap-2">
-                                        <h3 className="font-bold text-base text-[#0B0F14]">{title}</h3>
-                                        <span
-                                          className={`text-xs font-bold px-2.5 py-1 rounded-full shrink-0 ${
-                                            isFull
-                                              ? 'bg-amber-100 text-[#0B0F14]'
-                                              : 'bg-[#D4F53C] text-[#0B0F14]'
-                                          }`}
-                                        >
-                                          <Users className="w-3 h-3 inline mr-1" />
-                                          {isFull ? 'Waitlist Open' : `${spotsLeft} of ${effectiveMax} left`}
-                                        </span>
-                                      </div>
-                                      <p className="text-[#0B1A5C]/75 text-sm mt-2">{role.description}</p>
-
-                                      <div className="flex flex-wrap gap-1.5 mt-3">
-                                        <span className="font-mono-tag text-[11px] bg-white text-[#0B0F14] border border-[#0B1A5C]/12 px-2.5 py-0.5 rounded-full">
-                                          Year: {role.allowed_years?.join(', ') || 'All'}
-                                        </span>
-                                        {isRangoli && (
-                                          <span className="text-[11px] font-bold bg-[#EEF2FF] text-[#0B1A5C] border border-[#2F5BFF]/20 px-2.5 py-0.5 rounded-full">
-                                            Solo or Team • Unique Slot ID
-                                          </span>
-                                        )}
-                                      </div>
-                                    </div>
-
-                                    <div className="mt-5 pt-3 border-t border-[#0B1A5C]/10">
-                                      {alreadyApplied ? (
-                                        <button
-                                          type="button"
-                                          disabled
-                                          className="w-full py-2 rounded-full bg-[#D4F53C]/45 text-[#0B0F14] font-bold text-xs flex items-center justify-center gap-1.5"
-                                        >
-                                          <CheckCircle2 className="w-4 h-4" /> Slot Booked
-                                        </button>
-                                      ) : !eligible ? (
-                                        <button
-                                          type="button"
-                                          disabled
-                                          className="w-full py-2 rounded-full bg-[#EEF2FF] text-[#0B1A5C]/65 font-semibold text-xs flex items-center justify-center gap-1.5 cursor-not-allowed"
-                                        >
-                                          <Lock className="w-3.5 h-3.5" /> {reason}
-                                        </button>
-                                      ) : (
-                                        <button
-                                          type="button"
-                                          onClick={() => handleOpenApplyModal(role)}
-                                          className="w-full py-2.5 rounded-full bg-[#2F5BFF] hover:bg-[#0B1A5C] text-white font-bold text-xs transition cursor-pointer"
-                                        >
-                                          {isRangoli ? 'Book Rangoli Slot' : isFull ? 'Join Waitlist' : 'Apply Now'}
-                                        </button>
-                                      )}
-                                    </div>
-                                  </div>
-                                )
-                              })}
-                            </div>
-                          </section>
-                        )
-                      })
-                    )}
+                {!selectedTrack && (
+                  <div className="bg-white rounded-3xl border border-[#0B1A5C]/12 p-10 text-center text-[#0B1A5C]/70 text-sm">
+                    Select <strong className="text-[#0B1A5C]">Join a Committee</strong> or{' '}
+                    <strong className="text-[#0B1A5C]">Perform</strong> above to view roles, or click{' '}
+                    <strong className="text-[#0B1A5C]">Book Rangoli Slot</strong> (8th Jan 2027) to register independently.
                   </div>
                 )}
+
+                {selectedTrack && !hasVisibleRoles && (
+                  <div className="bg-white rounded-3xl border border-[#0B1A5C]/12 p-10 text-center text-[#0B1A5C]/70 text-sm">
+                    No open roles in this track yet.
+                  </div>
+                )}
+
+                {selectedTrack &&
+                  events.map(event => {
+                    const filteredRoles = (event.volunteer_roles || []).filter(
+                      role => getRoleTrack(role) === selectedTrack
+                    )
+                    if (!filteredRoles.length) return null
+
+                    return (
+                      <section key={event.id} className="space-y-4">
+                        <div className="flex flex-wrap items-center justify-between gap-2 bg-white border border-[#0B1A5C]/12 rounded-2xl px-5 py-4">
+                          <div>
+                            <h2 className="text-xl font-extrabold text-[#0B0F14]">
+                              {selectedTrack === 'committee' ? 'Join a Committee' : 'Perform'}
+                            </h2>
+                            <p className="text-xs text-[#0B1A5C]/70">{event.title}</p>
+                          </div>
+                          <span className="font-mono-tag text-xs font-bold bg-[#EEF2FF] text-[#0B1A5C] px-3 py-1 rounded-full inline-flex items-center gap-1.5">
+                            <Calendar className="w-3.5 h-3.5" />
+                            {event.event_date}
+                          </span>
+                        </div>
+
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                          {filteredRoles.map(role => {
+                            const remaining = Math.max(0, role.total_seats - role.filled_seats)
+                            const alreadyApplied = appliedRoleIds.has(role.id)
+                            const eligibility = checkEligibility(role)
+                            const isRangoli = isRangoliRole(role)
+
+                            return (
+                              <div
+                                key={role.id}
+                                className="bg-white rounded-3xl border border-[#0B1A5C]/12 p-5 flex flex-col justify-between gap-4 shadow-xs"
+                              >
+                                <div className="space-y-2">
+                                  <div className="flex items-start justify-between gap-2">
+                                    <h3 className="text-base font-extrabold text-[#0B0F14]">
+                                      {cleanRoleTitle(role.role_name)}
+                                    </h3>
+                                    <span
+                                      className={`font-mono-tag text-xs font-bold px-2.5 py-1 rounded-full shrink-0 ${
+                                        remaining > 0
+                                          ? 'bg-[#D4F53C] text-[#0B0F14]'
+                                          : 'bg-amber-100 text-[#0B0F14]'
+                                      }`}
+                                    >
+                                      {remaining} of {role.total_seats} left
+                                    </span>
+                                  </div>
+
+                                  {role.description && (
+                                    <p className="text-xs text-[#0B1A5C]/75 leading-relaxed">
+                                      {role.description}
+                                    </p>
+                                  )}
+
+                                  {role.shift_time && (
+                                    <p className="text-xs text-[#0B1A5C]/70 inline-flex items-center gap-1.5">
+                                      <Clock className="w-3.5 h-3.5" />
+                                      {role.shift_time}
+                                    </p>
+                                  )}
+                                </div>
+
+                                <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#0B1A5C]/10">
+                                  {eligibility.reason ? (
+                                    <span className="text-xs font-semibold text-amber-800">
+                                      {eligibility.reason}
+                                    </span>
+                                  ) : (
+                                    <span className="text-xs font-semibold text-[#0B1A5C]/65">
+                                      {isRangoli ? '8th Jan 2027 • Open to all' : 'Eligible'}
+                                    </span>
+                                  )}
+
+                                  {isRangoli ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleOpenApplyModal(role)}
+                                      className="px-4 py-2 rounded-full bg-[#2F5BFF] hover:bg-[#0B1A5C] text-white text-xs font-bold transition cursor-pointer"
+                                    >
+                                      Book Rangoli Slot
+                                    </button>
+                                  ) : alreadyApplied ? (
+                                    <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700 bg-emerald-50 px-3 py-1.5 rounded-full">
+                                      <CheckCircle2 className="w-3.5 h-3.5" />
+                                      Applied
+                                    </span>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      disabled={!eligibility.eligible}
+                                      onClick={() => handleOpenApplyModal(role)}
+                                      className="px-4 py-2 rounded-full bg-[#2F5BFF] hover:bg-[#0B1A5C] disabled:opacity-50 text-white text-xs font-bold transition cursor-pointer"
+                                    >
+                                      {remaining > 0 ? 'Apply Now' : 'Join Waitlist'}
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            )
+                          })}
+                        </div>
+                      </section>
+                    )
+                  })}
               </div>
             )}
 
             {activeTab === 'applications' && (
-              <div className="space-y-3">
+              <div className="space-y-4">
                 {myApps.length === 0 ? (
-                  <p className="text-[#0B1A5C]/70 text-sm bg-white p-8 rounded-2xl border border-[#0B1A5C]/12 text-center">
-                    You haven&apos;t applied to any volunteer roles yet.
-                  </p>
+                  <div className="bg-white rounded-3xl border border-[#0B1A5C]/12 p-10 text-center text-[#0B1A5C]/70 text-sm">
+                    You haven&apos;t applied to any roles yet.
+                  </div>
                 ) : (
                   myApps.map(app => (
                     <div
                       key={app.id}
-                      className="bg-white p-5 rounded-2xl border border-[#0B1A5C]/12 flex flex-wrap items-center justify-between gap-3"
+                      className="bg-white rounded-3xl border border-[#0B1A5C]/12 p-5 flex flex-wrap items-center justify-between gap-4"
                     >
-                      <div>
-                        <div className="flex flex-wrap items-center gap-2">
-                          <h4 className="font-bold text-[#0B0F14]">
-                            {cleanRoleTitle(app.volunteer_roles?.role_name)}
-                          </h4>
-                          {app.slot_number && (
-                            <span className="font-mono-tag text-xs font-extrabold bg-[#D4F53C] text-[#0B0F14] px-2.5 py-0.5 rounded-full inline-flex items-center gap-1">
-                              <Ticket className="w-3.5 h-3.5" /> {app.slot_number}
-                            </span>
-                          )}
-                        </div>
-                        <p className="text-xs text-[#0B1A5C]/70 mt-0.5">
-                          {app.volunteer_roles?.events?.title} •{' '}
-                          <span className="font-mono-tag">{app.volunteer_roles?.events?.event_date}</span>
-                          {app.registration_mode === 'team' && app.team_name
-                            ? ` • Team: ${app.team_name} (${1 + (app.team_members?.length || 0)} members)`
-                            : ''}
+                      <div className="space-y-1">
+                        <h3 className="font-extrabold text-[#0B0F14]">
+                          {cleanRoleTitle(app.volunteer_roles?.role_name || 'Role')}
+                        </h3>
+                        <p className="text-xs text-[#0B1A5C]/70">
+                          {app.volunteer_roles?.events?.title || 'Sankranthi Sambaralu 2027'} •{' '}
+                          {app.volunteer_roles?.events?.event_date || '2027-01-08'}
                         </p>
+                        {app.slot_number && (
+                          <p className="font-mono-tag text-xs font-bold text-[#0B1A5C] inline-flex items-center gap-1 mt-1">
+                            <Ticket className="w-3.5 h-3.5 text-[#2F5BFF]" />
+                            Slot ID: {app.slot_number} ({app.registration_mode || 'solo'})
+                          </p>
+                        )}
                       </div>
                       <span
-                        className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold capitalize border ${
-                          APP_STATUS_BADGE[app.status] || 'bg-[#EEF2FF] text-[#0B1A5C] border-[#2F5BFF]/20'
+                        className={`text-xs font-bold px-3 py-1 rounded-full border capitalize ${
+                          APP_STATUS_BADGE[app.status] || APP_STATUS_BADGE.applied
                         }`}
                       >
-                        <Clock className="w-3.5 h-3.5" /> {app.status}
+                        {app.status || 'applied'}
                       </span>
                     </div>
                   ))
@@ -1007,158 +1149,177 @@ export default function App() {
         )}
       </main>
 
-      {/* APPLY / RANGOLI SLOT BOOKING MODAL */}
+      {/* Apply / Book Rangoli Slot Modal */}
       {applyingRole && (
-        <div className="fixed inset-0 bg-[#0B0F14]/50 backdrop-blur-xs flex items-center justify-center p-4 z-50 overflow-y-auto">
-          <div className="bg-white rounded-3xl max-w-lg w-full p-6 shadow-2xl border border-[#0B1A5C]/15 my-auto">
+        <div className="fixed inset-0 z-50 bg-[#0B0F14]/55 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+          <div className="max-w-lg w-full bg-white rounded-3xl shadow-[0_20px_50px_rgba(11,15,20,0.22)] border border-[#0B1A5C]/12 p-7 my-auto">
             {bookedSlotNumber ? (
-              <div className="text-center py-4 space-y-4">
-                <div className="w-12 h-12 rounded-full bg-[#D4F53C] text-[#0B0F14] flex items-center justify-center mx-auto">
-                  <Ticket className="w-6 h-6" />
+              <div className="space-y-4 text-center">
+                <div className="w-12 h-12 rounded-2xl bg-[#D4F53C] text-[#0B0F14] flex items-center justify-center mx-auto">
+                  <CheckCircle2 className="w-6 h-6" />
                 </div>
-                <h3 className="text-xl font-extrabold text-[#0B0F14]">
-                  Rangoli Slot Confirmed<span className="text-[#2F5BFF]">.</span>
-                </h3>
+                <h3 className="text-xl font-extrabold text-[#0B0F14]">Rangoli Slot Booked!</h3>
                 <p className="text-xs text-[#0B1A5C]/75">
-                  Save this unique slot number for 08 January 2027 (3.00 pm – 4.30 pm):
+                  Date: <strong>8th Jan 2027</strong> • Mode: <strong className="uppercase">{registrationMode}</strong>
                 </p>
-                <div className="font-mono-tag text-2xl font-extrabold bg-[#EEF2FF] text-[#0B1A5C] border-2 border-[#2F5BFF]/30 rounded-2xl py-3 px-4 tracking-wider">
-                  {bookedSlotNumber}
+                <div className="rounded-2xl bg-[#EEF2FF] border border-[#2F5BFF]/20 py-3 px-4">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-[#0B1A5C]/70">
+                    Unique Slot Number
+                  </p>
+                  <p className="font-mono-tag text-2xl font-extrabold text-[#0B1A5C] mt-0.5">
+                    {bookedSlotNumber}
+                  </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => {
                     setApplyingRole(null)
                     setBookedSlotNumber('')
-                    setActiveTab('applications')
                   }}
-                  className="w-full py-2.5 rounded-full bg-[#0B1A5C] text-white text-xs font-extrabold cursor-pointer"
+                  className="w-full py-2.5 rounded-full bg-[#0B1A5C] text-white text-sm font-bold cursor-pointer"
                 >
-                  View in My Applications
+                  Done
                 </button>
               </div>
             ) : (
               <>
-                <h3 className="text-lg font-extrabold text-[#0B0F14]">
-                  {isRangoliRole(applyingRole) ? 'Book Rangoli Slot' : `Apply for ${cleanRoleTitle(applyingRole.role_name)}`}
-                  <span className="text-[#2F5BFF]">.</span>
-                </h3>
-                <p className="text-xs text-[#0B1A5C]/75 mt-1">
-                  Lead / Registrant: <strong className="text-[#0B0F14]">{profile.full_name}</strong> ({profile.roll_no} • {profile.phone} • {profile.branch} Y{profile.year})
-                </p>
+                <div className="flex items-start justify-between gap-3 mb-4">
+                  <div>
+                    <h3 className="text-xl font-extrabold text-[#0B0F14]">
+                      {isRangoliRole(applyingRole) || applyingRole.id === 'rangoli-direct'
+                        ? 'Book Rangoli Slot'
+                        : `Apply for ${cleanRoleTitle(applyingRole.role_name)}`}
+                    </h3>
+                    <p className="text-xs text-[#0B1A5C]/70 mt-0.5">
+                      {isRangoliRole(applyingRole) || applyingRole.id === 'rangoli-direct'
+                        ? '8th Jan 2027 • Independent registration (Solo or Team)'
+                        : `${profile.full_name} • ${profile.roll_no}`}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setApplyingRole(null)}
+                    className="text-xs font-bold text-[#0B1A5C]/70 hover:text-rose-600 cursor-pointer"
+                  >
+                    Close
+                  </button>
+                </div>
 
                 {applyError && (
-                  <div className="mt-3 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 text-xs font-semibold">
+                  <div className="mb-4 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 text-xs font-semibold">
                     {applyError}
                   </div>
                 )}
 
-                <form onSubmit={handleApplySubmit} className="mt-4 space-y-4">
-                  {isRangoliRole(applyingRole) && (
+                <form onSubmit={handleApplySubmit} className="space-y-4">
+                  {(isRangoliRole(applyingRole) || applyingRole.id === 'rangoli-direct') && (
                     <div className="space-y-3">
                       <div className="grid grid-cols-2 gap-2">
-                        {['solo', 'team'].map(mode => (
-                          <button
-                            key={mode}
-                            type="button"
-                            onClick={() => setRegistrationMode(mode)}
-                            className={`py-2 rounded-xl text-xs font-extrabold uppercase border transition cursor-pointer ${
-                              registrationMode === mode
-                                ? 'bg-[#0B1A5C] text-white border-[#0B1A5C]'
-                                : 'bg-[#F5F7FF] text-[#0B1A5C] border-[#0B1A5C]/15'
-                            }`}
-                          >
-                            {mode === 'solo' ? 'Solo Entry' : 'Team Entry'}
-                          </button>
-                        ))}
+                        <button
+                          type="button"
+                          onClick={() => setRegistrationMode('solo')}
+                          className={`py-2.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                            registrationMode === 'solo'
+                              ? 'bg-[#0B1A5C] text-white border-[#0B1A5C]'
+                              : 'bg-[#F5F7FF] text-[#0B1A5C] border-[#0B1A5C]/15'
+                          }`}
+                        >
+                          Solo Entry
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setRegistrationMode('team')}
+                          className={`py-2.5 rounded-xl text-xs font-bold border transition cursor-pointer inline-flex items-center justify-center gap-1.5 ${
+                            registrationMode === 'team'
+                              ? 'bg-[#0B1A5C] text-white border-[#0B1A5C]'
+                              : 'bg-[#F5F7FF] text-[#0B1A5C] border-[#0B1A5C]/15'
+                          }`}
+                        >
+                          <Users className="w-3.5 h-3.5" />
+                          Team Entry
+                        </button>
                       </div>
 
                       {registrationMode === 'team' && (
-                        <div className="space-y-3 bg-[#F5F7FF] p-4 rounded-2xl border border-[#0B1A5C]/12">
+                        <div className="space-y-3 rounded-2xl border border-[#0B1A5C]/15 bg-[#F5F7FF]/60 p-3.5">
                           <div>
-                            <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-1">
+                            <label className="block text-[11px] font-bold uppercase tracking-wider text-[#0B1A5C] mb-1">
                               Team Name
                             </label>
                             <input
                               required
                               value={teamName}
                               onChange={e => setTeamName(e.target.value)}
-                              placeholder="e.g. Sankranthi Kala"
-                              className="w-full px-3 py-2 rounded-xl border border-[#0B1A5C]/20 bg-white text-sm"
+                              placeholder="e.g. Sankranthi Hues"
+                              className="w-full px-3 py-2 rounded-xl border border-[#0B1A5C]/20 bg-white text-xs text-[#0B0F14]"
                             />
                           </div>
 
                           <div className="space-y-2.5">
                             <div className="flex items-center justify-between">
-                              <span className="text-xs font-bold uppercase tracking-wider text-[#0B1A5C]">
-                                Other Team Members
+                              <span className="text-[11px] font-bold uppercase tracking-wider text-[#0B1A5C]">
+                                Team Mates (Name - Year - Branch - Roll No)
                               </span>
                               <button
                                 type="button"
                                 onClick={addTeamMember}
-                                className="text-xs font-bold text-[#2F5BFF] inline-flex items-center gap-1 cursor-pointer"
+                                className="inline-flex items-center gap-1 text-xs font-bold text-[#2F5BFF] hover:text-[#0B1A5C] cursor-pointer"
                               >
-                                <Plus className="w-3.5 h-3.5" /> Add Member
+                                <Plus className="w-3.5 h-3.5" />
+                                Add Member
                               </button>
                             </div>
 
                             {teamMembers.map((member, idx) => (
-                              <div key={idx} className="bg-white p-3 rounded-xl border border-[#0B1A5C]/12 space-y-2">
-                                <div className="flex items-center justify-between text-[11px] font-bold text-[#0B1A5C]/70">
-                                  <span>Member {idx + 2}</span>
-                                  {teamMembers.length > 1 && (
-                                    <button
-                                      type="button"
-                                      onClick={() => removeTeamMember(idx)}
-                                      className="text-rose-600 inline-flex items-center gap-1 cursor-pointer"
-                                    >
-                                      <Trash2 className="w-3 h-3" /> Remove
-                                    </button>
-                                  )}
-                                </div>
-                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                                  <input
-                                    required
-                                    value={member.full_name}
-                                    onChange={e => updateTeamMember(idx, 'full_name', e.target.value)}
-                                    placeholder="Full Name"
-                                    className="px-3 py-2 rounded-lg border border-[#0B1A5C]/15 text-xs"
-                                  />
-                                  <input
-                                    required
-                                    value={member.roll_no}
-                                    onChange={e => updateTeamMember(idx, 'roll_no', e.target.value)}
-                                    placeholder="Roll Number"
-                                    className="font-mono-tag px-3 py-2 rounded-lg border border-[#0B1A5C]/15 text-xs uppercase"
-                                  />
-                                  <input
-                                    required
-                                    type="tel"
-                                    value={member.phone}
-                                    onChange={e => updateTeamMember(idx, 'phone', e.target.value)}
-                                    placeholder="10-digit Mobile"
-                                    className="font-mono-tag px-3 py-2 rounded-lg border border-[#0B1A5C]/15 text-xs"
-                                  />
-                                  <div className="grid grid-cols-2 gap-2">
-                                    <select
-                                      value={member.branch}
-                                      onChange={e => updateTeamMember(idx, 'branch', e.target.value)}
-                                      className="px-2 py-2 rounded-lg border border-[#0B1A5C]/15 text-xs bg-white"
-                                    >
-                                      {BRANCH_OPTIONS.map(b => <option key={b} value={b}>{b}</option>)}
-                                    </select>
-                                    <select
-                                      value={member.year}
-                                      onChange={e => updateTeamMember(idx, 'year', e.target.value)}
-                                      className="px-2 py-2 rounded-lg border border-[#0B1A5C]/15 text-xs bg-white"
-                                    >
-                                      <option value={1}>Y1</option>
-                                      <option value={2}>Y2</option>
-                                      <option value={3}>Y3</option>
-                                      <option value={4}>Y4</option>
-                                    </select>
-                                  </div>
-                                </div>
+                              <div
+                                key={idx}
+                                className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center bg-white p-2.5 rounded-xl border border-[#0B1A5C]/12"
+                              >
+                                <input
+                                  required
+                                  value={member.full_name}
+                                  onChange={e => updateTeamMember(idx, 'full_name', e.target.value)}
+                                  placeholder="Name"
+                                  className="sm:col-span-4 px-2.5 py-1.5 rounded-lg border border-[#0B1A5C]/20 text-xs"
+                                />
+                                <select
+                                  value={member.year}
+                                  onChange={e => updateTeamMember(idx, 'year', Number(e.target.value))}
+                                  className="sm:col-span-2 px-2 py-1.5 rounded-lg border border-[#0B1A5C]/20 text-xs bg-white"
+                                >
+                                  {YEAR_OPTIONS.map(y => (
+                                    <option key={y} value={y}>
+                                      Y{y}
+                                    </option>
+                                  ))}
+                                </select>
+                                <select
+                                  value={member.branch}
+                                  onChange={e => updateTeamMember(idx, 'branch', e.target.value)}
+                                  className="sm:col-span-2 px-2 py-1.5 rounded-lg border border-[#0B1A5C]/20 text-xs bg-white"
+                                >
+                                  {BRANCH_OPTIONS.map(b => (
+                                    <option key={b} value={b}>
+                                      {b}
+                                    </option>
+                                  ))}
+                                </select>
+                                <input
+                                  required
+                                  value={member.roll_no}
+                                  onChange={e => updateTeamMember(idx, 'roll_no', e.target.value)}
+                                  placeholder="Roll No"
+                                  className="sm:col-span-3 px-2.5 py-1.5 rounded-lg border border-[#0B1A5C]/20 text-xs uppercase"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => removeTeamMember(idx)}
+                                  disabled={teamMembers.length <= 1}
+                                  className="sm:col-span-1 flex justify-center text-rose-600 disabled:opacity-30 cursor-pointer"
+                                  title="Remove member"
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </button>
                               </div>
                             ))}
                           </div>
@@ -1169,41 +1330,28 @@ export default function App() {
 
                   <div>
                     <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-1.5">
-                      Short Note / Design Theme (Optional)
+                      Short Note / Pitch (Optional)
                     </label>
                     <textarea
-                      rows={2}
+                      rows={3}
                       value={pitchNote}
                       onChange={e => setPitchNote(e.target.value)}
-                      placeholder="Optional note for the coordinators..."
+                      placeholder="Any theme, design idea, or coordinator note..."
                       className="w-full px-3.5 py-2.5 rounded-xl border border-[#0B1A5C]/20 bg-[#F5F7FF] text-sm text-[#0B0F14] focus:bg-white focus:border-[#2F5BFF] focus:outline-none"
                     />
                   </div>
 
-                  <div className="flex gap-2 justify-end">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setApplyingRole(null)
-                        setPitchNote('')
-                        setApplyError('')
-                      }}
-                      className="px-4 py-2 text-xs font-bold text-[#0B1A5C] rounded-full hover:bg-[#EEF2FF] transition cursor-pointer"
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="submit"
-                      disabled={submitting}
-                      className="px-5 py-2 text-xs font-extrabold bg-[#2F5BFF] hover:bg-[#0B1A5C] disabled:opacity-60 text-white rounded-full transition cursor-pointer"
-                    >
-                      {submitting
-                        ? 'Booking Slot...'
-                        : isRangoliRole(applyingRole)
-                          ? 'Book Slot & Get ID'
-                          : 'Confirm Application'}
-                    </button>
-                  </div>
+                  <button
+                    type="submit"
+                    disabled={submitting}
+                    className="w-full bg-linear-to-r from-[#0B1A5C] to-[#2F5BFF] hover:brightness-105 disabled:opacity-60 text-white font-extrabold text-sm py-3 rounded-full transition cursor-pointer"
+                  >
+                    {submitting
+                      ? 'Submitting...'
+                      : isRangoliRole(applyingRole) || applyingRole.id === 'rangoli-direct'
+                      ? 'Confirm & Generate Slot ID'
+                      : 'Submit Application'}
+                  </button>
                 </form>
               </>
             )}
@@ -1211,157 +1359,109 @@ export default function App() {
         </div>
       )}
 
-      {/* EDIT PROFILE MODAL */}
+      {/* Edit Profile Modal */}
       {editingProfile && (
-        <div className="fixed inset-0 bg-[#0B0F14]/50 backdrop-blur-xs flex items-center justify-center p-4 z-50 overflow-y-auto">
-          <div className="bg-white rounded-3xl max-w-lg w-full p-6 shadow-2xl border border-[#0B1A5C]/15 my-auto">
-            <h3 className="text-xl font-extrabold text-[#0B0F14]">
-              Edit Volunteer Profile<span className="text-[#2F5BFF]">.</span>
-            </h3>
+        <div className="fixed inset-0 z-50 bg-[#0B0F14]/55 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+          <div className="max-w-lg w-full bg-white rounded-3xl shadow-[0_20px_50px_rgba(11,15,20,0.22)] border border-[#0B1A5C]/12 p-7 my-auto">
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="text-xl font-extrabold text-[#0B0F14]">Edit Volunteer Profile</h3>
+              <button
+                type="button"
+                onClick={() => setEditingProfile(false)}
+                className="text-xs font-bold text-[#0B1A5C]/70 hover:text-rose-600 cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
 
             {profileError && (
-              <div className="mt-3 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 text-xs font-semibold">
+              <div className="mb-4 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 text-xs font-semibold">
                 {profileError}
               </div>
             )}
 
-            <form onSubmit={handleUpdateProfile} className="mt-4 space-y-4">
+            <form onSubmit={handleUpdateProfile} className="space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-1.5">Full Name</label>
+                  <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-1.5">
+                    Full Name
+                  </label>
                   <input
                     required
                     value={fullName}
                     onChange={e => setFullName(e.target.value)}
-                    placeholder="Full Name"
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#0B1A5C]/20 bg-[#F5F7FF] text-sm text-[#0B0F14] focus:bg-white focus:border-[#2F5BFF] focus:outline-none"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#0B1A5C]/20 text-sm"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-1.5">Roll Number</label>
+                  <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-1.5">
+                    Roll Number
+                  </label>
                   <input
                     required
                     value={rollNo}
                     onChange={e => setRollNo(e.target.value)}
-                    placeholder="Roll Number"
-                    className="font-mono-tag w-full px-3.5 py-2.5 rounded-xl border border-[#0B1A5C]/20 bg-[#F5F7FF] text-sm text-[#0B0F14] uppercase focus:bg-white focus:border-[#2F5BFF] focus:outline-none"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#0B1A5C]/20 text-sm uppercase"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-1.5">Mobile Number</label>
+                <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-1.5">
+                  Mobile Number
+                </label>
                 <input
                   type="tel"
-                  inputMode="numeric"
                   required
                   value={phone}
                   onChange={e => setPhone(e.target.value)}
-                  placeholder="10-digit mobile number"
-                  className="font-mono-tag w-full px-3.5 py-2.5 rounded-xl border border-[#0B1A5C]/20 bg-[#F5F7FF] text-sm text-[#0B0F14] focus:bg-white focus:border-[#2F5BFF] focus:outline-none"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#0B1A5C]/20 text-sm"
                 />
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div>
-                  <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-1.5">Campus</label>
-                  <select
-                    value={campus}
-                    onChange={e => setCampus(e.target.value)}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#0B1A5C]/20 bg-white text-sm text-[#0B0F14] focus:border-[#2F5BFF] focus:outline-none"
-                  >
-                    {CAMPUS_OPTIONS.map(c => <option key={c} value={c}>{c}</option>)}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-1.5">Program</label>
-                  <select
-                    value={program}
-                    onChange={e => setProgram(e.target.value)}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#0B1A5C]/20 bg-white text-sm text-[#0B0F14] focus:border-[#2F5BFF] focus:outline-none"
-                  >
-                    {PROGRAM_OPTIONS.map(p => <option key={p} value={p}>{p}</option>)}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-1.5">Stay Type</label>
-                  <select
-                    value={residenceType}
-                    onChange={e => setResidenceType(e.target.value)}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#0B1A5C]/20 bg-white text-sm text-[#0B0F14] focus:border-[#2F5BFF] focus:outline-none"
-                  >
-                    {RESIDENCE_OPTIONS.map(r => <option key={r} value={r}>{r}</option>)}
-                  </select>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-1.5">Year of Study</label>
-                  <select
-                    value={year}
-                    onChange={e => setYear(e.target.value)}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#0B1A5C]/20 bg-white text-sm text-[#0B0F14] focus:border-[#2F5BFF] focus:outline-none"
-                  >
-                    <option value={1}>1st Year</option>
-                    <option value={2}>2nd Year</option>
-                    <option value={3}>3rd Year</option>
-                    <option value={4}>4th Year</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-1.5">Branch</label>
-                  <select
-                    value={branch}
-                    onChange={e => setBranch(e.target.value)}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#0B1A5C]/20 bg-white text-sm text-[#0B0F14] focus:border-[#2F5BFF] focus:outline-none"
-                  >
-                    {BRANCH_OPTIONS.map(b => <option key={b} value={b}>{b}</option>)}
-                  </select>
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-2">
-                  Your Skills
-                </label>
-                <div className="flex flex-wrap gap-2">
-                  {SKILL_OPTIONS.map(skill => {
-                    const active = skills.includes(skill)
-                    return (
-                      <button
-                        type="button"
-                        key={skill}
-                        onClick={() => toggleSkill(skill)}
-                        className={`px-3.5 py-1.5 rounded-full text-xs font-bold border transition cursor-pointer ${
-                          active
-                            ? 'bg-[#D4F53C] text-[#0B0F14] border-[#0B0F14]'
-                            : 'bg-[#F5F7FF] text-[#0B1A5C] border-[#0B1A5C]/15 hover:border-[#2F5BFF]'
-                        }`}
-                      >
-                        {skill}
-                      </button>
-                    )
-                  })}
-                </div>
-              </div>
-
-              <div className="flex gap-2 justify-end pt-2">
-                <button
-                  type="button"
-                  onClick={() => setEditingProfile(false)}
-                  className="px-4 py-2 text-xs font-bold text-[#0B1A5C] rounded-full hover:bg-[#EEF2FF] transition cursor-pointer"
+              <div className="grid grid-cols-3 gap-3">
+                <select
+                  value={campus}
+                  onChange={e => setCampus(e.target.value)}
+                  className="px-3 py-2 rounded-xl border border-[#0B1A5C]/20 text-sm bg-white"
                 >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={savingProfile}
-                  className="px-5 py-2 text-xs font-extrabold bg-[#2F5BFF] hover:bg-[#0B1A5C] disabled:opacity-60 text-white rounded-full transition cursor-pointer"
+                  {CAMPUS_OPTIONS.map(c => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={year}
+                  onChange={e => setYear(e.target.value)}
+                  className="px-3 py-2 rounded-xl border border-[#0B1A5C]/20 text-sm bg-white"
                 >
-                  {savingProfile ? 'Saving...' : 'Save Changes'}
-                </button>
+                  {YEAR_OPTIONS.map(y => (
+                    <option key={y} value={y}>
+                      Year {y}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={branch}
+                  onChange={e => setBranch(e.target.value)}
+                  className="px-3 py-2 rounded-xl border border-[#0B1A5C]/20 text-sm bg-white"
+                >
+                  {BRANCH_OPTIONS.map(b => (
+                    <option key={b} value={b}>
+                      {b}
+                    </option>
+                  ))}
+                </select>
               </div>
+
+              <button
+                type="submit"
+                disabled={savingProfile}
+                className="w-full bg-[#2F5BFF] hover:bg-[#0B1A5C] text-white font-extrabold text-sm py-3 rounded-full transition cursor-pointer"
+              >
+                {savingProfile ? 'Saving...' : 'Save Changes'}
+              </button>
             </form>
           </div>
         </div>
