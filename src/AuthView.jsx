@@ -81,7 +81,7 @@ export default function AuthView() {
     <div className="min-h-screen flex items-center justify-center p-6">
       <main className="w-full max-w-107.5 bg-white border border-[#0B1A5C]/12 rounded-3xl p-8 shadow-[0_20px_50px_rgba(11,15,20,0.08)]">
         <span className="font-mono-tag inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.08em] text-[#0B1A5C] bg-[#EEF2FF] px-3 py-1 rounded-full mb-3.5">
-          CampusCrew Portal
+          KIET's Volunteer Hub
         </span>
 
         <div className="mb-5">
