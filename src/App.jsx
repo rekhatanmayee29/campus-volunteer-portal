@@ -5,7 +5,7 @@ import AuthView from './AuthView'
 import { Lock, CheckCircle2, Users, Calendar, Briefcase, LogOut, Sparkles, Clock, ShieldCheck, Pencil } from 'lucide-react'
 
 const SKILL_OPTIONS = ['Anchoring', 'Public Speaking', 'Canva / Design', 'Video Editing', 'Coding / Tech', 'Logistics & Crowd', 'Photography', 'Hospitality']
-const BRANCH_OPTIONS = ['CSE', 'AI & DS', 'ECE', 'EEE', 'MECH', 'CIVIL', 'IT']
+const BRANCH_OPTIONS = ['CSE', 'AI & DS', 'CSM', 'CSC', 'CAI', 'CSD']
 const CAMPUS_OPTIONS = ['KIET', 'KIET+', 'KIEW']
 const RESIDENCE_OPTIONS = ['Hosteler', 'Dayscholar']
 const PROGRAM_OPTIONS = ['Diploma', 'B.Tech', 'MBA', 'MCA', 'M.Tech']
@@ -18,10 +18,16 @@ const APP_STATUS_BADGE = {
   rejected: 'bg-rose-100 text-rose-900 border-rose-200',
 }
 
+function normalizePhone(raw) {
+  return String(raw || '').replace(/\D/g, '').slice(-10)
+}
+
 function isProfileComplete(profile) {
+  const digits = normalizePhone(profile?.phone)
   return Boolean(
     profile?.full_name?.trim() &&
       profile?.roll_no?.trim() &&
+      digits.length === 10 &&
       profile?.campus?.trim() &&
       profile?.program?.trim() &&
       profile?.residence_type?.trim() &&
@@ -39,6 +45,7 @@ export default function App() {
   // Profile setup & edit state
   const [fullName, setFullName] = useState('')
   const [rollNo, setRollNo] = useState('')
+  const [phone, setPhone] = useState('')
   const [campus, setCampus] = useState('KIET')
   const [program, setProgram] = useState('B.Tech')
   const [residenceType, setResidenceType] = useState('Dayscholar')
@@ -90,6 +97,7 @@ export default function App() {
     if (!prof || !isProfileComplete(prof)) {
       setFullName(prof?.full_name || user?.user_metadata?.full_name || '')
       setRollNo(prof?.roll_no || '')
+      setPhone(prof?.phone || user?.user_metadata?.phone || '')
       setCampus(prof?.campus || 'KIET')
       setProgram(prof?.program || 'B.Tech')
       setResidenceType(prof?.residence_type || 'Dayscholar')
@@ -132,8 +140,14 @@ export default function App() {
 
     const cleanName = fullName.trim()
     const cleanRoll = rollNo.trim().toUpperCase()
+    const cleanPhone = normalizePhone(phone)
+
     if (!cleanName || !cleanRoll) {
       setSetupError('Full Name and Roll Number are required.')
+      return
+    }
+    if (cleanPhone.length !== 10) {
+      setSetupError('Enter a valid 10-digit mobile number.')
       return
     }
 
@@ -146,6 +160,7 @@ export default function App() {
           email: session.user.email,
           full_name: cleanName,
           roll_no: cleanRoll,
+          phone: cleanPhone,
           campus,
           program,
           residence_type: residenceType,
@@ -172,6 +187,7 @@ export default function App() {
     if (!profile) return
     setFullName(profile.full_name || '')
     setRollNo(profile.roll_no || '')
+    setPhone(profile.phone || '')
     setCampus(profile.campus || 'KIET')
     setProgram(profile.program || 'B.Tech')
     setResidenceType(profile.residence_type || 'Dayscholar')
@@ -185,6 +201,13 @@ export default function App() {
   async function handleUpdateProfile(e) {
     e.preventDefault()
     if (!profile) return
+
+    const cleanPhone = normalizePhone(phone)
+    if (cleanPhone.length !== 10) {
+      setProfileError('Enter a valid 10-digit mobile number.')
+      return
+    }
+
     setSavingProfile(true)
     setProfileError('')
 
@@ -193,6 +216,7 @@ export default function App() {
       .update({
         full_name: fullName.trim(),
         roll_no: rollNo.trim().toUpperCase(),
+        phone: cleanPhone,
         campus,
         program,
         residence_type: residenceType,
@@ -326,6 +350,19 @@ export default function App() {
                   className="font-mono-tag w-full px-3.5 py-2.5 rounded-xl border border-[#0B1A5C]/20 bg-[#F5F7FF] text-sm text-[#0B0F14] uppercase focus:bg-white focus:border-[#2F5BFF] focus:outline-none"
                 />
               </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-1.5">Mobile Number</label>
+              <input
+                type="tel"
+                inputMode="numeric"
+                required
+                value={phone}
+                onChange={e => setPhone(e.target.value)}
+                placeholder="10-digit mobile number (e.g. 9876543210)"
+                className="font-mono-tag w-full px-3.5 py-2.5 rounded-xl border border-[#0B1A5C]/20 bg-[#F5F7FF] text-sm text-[#0B0F14] focus:bg-white focus:border-[#2F5BFF] focus:outline-none"
+              />
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -668,7 +705,7 @@ export default function App() {
               Apply for {applyingRole.role_name}<span className="text-[#2F5BFF]">.</span>
             </h3>
             <p className="text-xs text-[#0B1A5C]/75 mt-1">
-              Applying as <strong className="text-[#0B0F14]">{profile.full_name}</strong> ({profile.roll_no} • {profile.campus} • {profile.program} • Year {profile.year} {profile.branch})
+              Applying as <strong className="text-[#0B0F14]">{profile.full_name}</strong> ({profile.roll_no} • {profile.phone} • {profile.campus} • {profile.program} • Year {profile.year} {profile.branch})
             </p>
 
             {applyingRole.required_skill && !profile.skills?.includes(applyingRole.required_skill) && (
@@ -719,7 +756,7 @@ export default function App() {
               Edit Volunteer Profile<span className="text-[#2F5BFF]">.</span>
             </h3>
             <p className="text-xs text-[#0B1A5C]/75 mt-1">
-              Keep your campus, program, stay type, academic year, branch, and skills up to date.
+              Keep your mobile number, campus, program, stay type, academic year, branch, and skills up to date.
             </p>
 
             {profileError && (
@@ -752,6 +789,21 @@ export default function App() {
                     className="font-mono-tag w-full px-3.5 py-2.5 rounded-xl border border-[#0B1A5C]/20 bg-[#F5F7FF] text-sm text-[#0B0F14] uppercase focus:bg-white focus:border-[#2F5BFF] focus:outline-none"
                   />
                 </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-1.5">
+                  Mobile Number
+                </label>
+                <input
+                  type="tel"
+                  inputMode="numeric"
+                  required
+                  value={phone}
+                  onChange={e => setPhone(e.target.value)}
+                  placeholder="10-digit mobile number"
+                  className="font-mono-tag w-full px-3.5 py-2.5 rounded-xl border border-[#0B1A5C]/20 bg-[#F5F7FF] text-sm text-[#0B0F14] focus:bg-white focus:border-[#2F5BFF] focus:outline-none"
+                />
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
