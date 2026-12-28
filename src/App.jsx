@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react'
 import { supabase } from './supabaseClient'
 import AdminPanel from './AdminPanel'
 import AuthView from './AuthView'
-import { Lock, CheckCircle2, Users, Calendar, Briefcase, LogOut, Sparkles, Clock, ShieldCheck, Pencil, Music } from 'lucide-react'
+import { Lock, CheckCircle2, Users, Calendar, Briefcase, LogOut, Sparkles, Clock, ShieldCheck, Pencil, Music, Ticket, Plus, Trash2 } from 'lucide-react'
 
 const SKILL_OPTIONS = ['Anchoring', 'Public Speaking', 'Canva / Design', 'Video Editing', 'Coding / Tech', 'Logistics & Crowd', 'Photography', 'Hospitality']
 const BRANCH_OPTIONS = ['CSE', 'AI & DS', 'CSM', 'CSC', 'CAI', 'CSD']
@@ -20,7 +20,6 @@ const COMMITTEE_KEYWORDS = [
   'hut decor',
   'bommalu koluvu',
   'boundary decor',
-  'photo booth',
   'photo booths',
 ]
 
@@ -47,17 +46,18 @@ function cleanRoleTitle(roleName = '') {
   return cleaned
 }
 
+function isRangoliRole(role) {
+  return cleanRoleTitle(role?.role_name || '').toLowerCase().includes('rangoli')
+}
+
 function getRoleTrack(role) {
   const title = cleanRoleTitle(role?.role_name || '').toLowerCase()
 
-  // Always force cultural/stage acts into "Perform"
-  if (/(traditional\s*walk|fashion\s*show|dramatics|drama|skit|dance|music|kolattam)/.test(title)) {
+  if (/(rangoli|traditional\s*walk|fashion\s*show|dramatics|drama|skit|dance|music|kolattam)/.test(title)) {
     return 'perform'
   }
 
-  // Strictly match committee keywords against the role title only
   const isCommittee = COMMITTEE_KEYWORDS.some(keyword => title.includes(keyword))
-
   return isCommittee ? 'committee' : 'perform'
 }
 
@@ -79,11 +79,24 @@ function isProfileComplete(profile) {
   )
 }
 
+function createEmptyMember(defaultBranch = 'AI & DS', defaultYear = 2) {
+  return { full_name: '', roll_no: '', phone: '', branch: defaultBranch, year: defaultYear }
+}
+
+function generateSlotNumber() {
+  const rand = Math.floor(1000 + Math.random() * 9000)
+  const suffix =
+    typeof crypto !== 'undefined' && crypto.randomUUID
+      ? crypto.randomUUID().slice(0, 3).toUpperCase()
+      : String(Date.now()).slice(-3)
+  return `RNG-${rand}-${suffix}`
+}
+
 export default function App() {
   const [session, setSession] = useState(null)
   const [profile, setProfile] = useState(null)
   const [loading, setLoading] = useState(true)
-  const [viewMode, setViewMode] = useState('student') // 'student' | 'admin'
+  const [viewMode, setViewMode] = useState('student')
 
   // Profile setup & edit state
   const [fullName, setFullName] = useState('')
@@ -103,13 +116,20 @@ export default function App() {
   const [profileError, setProfileError] = useState('')
 
   // Portal tabs & data
-  const [activeTab, setActiveTab] = useState('roles') // 'roles' | 'applications'
-  const [selectedTrack, setSelectedTrack] = useState(null) // 'committee' | 'perform' | null
+  const [activeTab, setActiveTab] = useState('roles')
+  const [selectedTrack, setSelectedTrack] = useState(null)
   const [showAgenda, setShowAgenda] = useState(false)
   const [events, setEvents] = useState([])
   const [myApps, setMyApps] = useState([])
+
+  // Apply / Rangoli slot booking modal state
   const [applyingRole, setApplyingRole] = useState(null)
   const [pitchNote, setPitchNote] = useState('')
+  const [registrationMode, setRegistrationMode] = useState('solo') // 'solo' | 'team'
+  const [teamName, setTeamName] = useState('')
+  const [teamMembers, setTeamMembers] = useState([createEmptyMember()])
+  const [bookedSlotNumber, setBookedSlotNumber] = useState('')
+  const [applyError, setApplyError] = useState('')
   const [submitting, setSubmitting] = useState(false)
 
   const isAdmin = profile?.role === 'committee_lead' || profile?.role === 'super_admin'
@@ -304,11 +324,93 @@ export default function App() {
       return
     }
     setApplyingRole(role)
+    setPitchNote('')
+    setRegistrationMode('solo')
+    setTeamName('')
+    setTeamMembers([createEmptyMember(profile.branch || 'AI & DS', profile.year || 2)])
+    setBookedSlotNumber('')
+    setApplyError('')
+  }
+
+  function updateTeamMember(index, field, value) {
+    setTeamMembers(prev =>
+      prev.map((member, idx) => (idx === index ? { ...member, [field]: value } : member))
+    )
+  }
+
+  function addTeamMember() {
+    setTeamMembers(prev => [
+      ...prev,
+      createEmptyMember(profile?.branch || 'AI & DS', profile?.year || 2),
+    ])
+  }
+
+  function removeTeamMember(index) {
+    setTeamMembers(prev => (prev.length <= 1 ? prev : prev.filter((_, idx) => idx !== index)))
+  }
+
+  async function attachUniqueSlotAndTeamDetails(roleId, userId, isRangoli) {
+    const cleanedMembers =
+      isRangoli && registrationMode === 'team'
+        ? teamMembers.map(m => ({
+            full_name: m.full_name.trim(),
+            roll_no: m.roll_no.trim().toUpperCase(),
+            phone: normalizePhone(m.phone),
+            branch: m.branch,
+            year: Number(m.year),
+          }))
+        : []
+
+    const payloadBase = {
+      registration_mode: isRangoli ? registrationMode : 'solo',
+      team_name: isRangoli && registrationMode === 'team' ? teamName.trim() : null,
+      team_members: cleanedMembers,
+    }
+
+    if (!isRangoli) {
+      await supabase
+        .from('applications')
+        .update(payloadBase)
+        .eq('role_id', roleId)
+        .eq('user_id', userId)
+      return ''
+    }
+
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const candidateSlot = generateSlotNumber()
+      const { error } = await supabase
+        .from('applications')
+        .update({ ...payloadBase, slot_number: candidateSlot })
+        .eq('role_id', roleId)
+        .eq('user_id', userId)
+
+      if (!error) return candidateSlot
+      if (error.code !== '23505') throw error
+    }
+
+    throw new Error('Could not assign a unique slot number. Please try again.')
   }
 
   async function handleApplySubmit(e) {
     e.preventDefault()
     if (!applyingRole || !isProfileComplete(profile)) return
+    setApplyError('')
+
+    const isRangoli = isRangoliRole(applyingRole)
+    if (isRangoli && registrationMode === 'team') {
+      if (!teamName.trim()) {
+        setApplyError('Please enter a Team Name.')
+        return
+      }
+      const hasInvalidMember = teamMembers.some(
+        m => !m.full_name.trim() || !m.roll_no.trim() || normalizePhone(m.phone).length !== 10
+      )
+      if (hasInvalidMember) {
+        setApplyError('Enter Name, Roll Number, and a 10-digit Mobile Number for every teammate.')
+        return
+      }
+    }
+
     setSubmitting(true)
 
     const { data: statusResult, error } = await supabase.rpc('apply_for_role', {
@@ -317,18 +419,31 @@ export default function App() {
       p_pitch: pitchNote.trim(),
     })
 
-    setSubmitting(false)
     if (error) {
-      alert(error.message.includes('duplicate') ? 'You already applied for this role!' : error.message)
-    } else {
-      alert(
-        statusResult === 'waitlisted'
-          ? 'Seats just filled! You have been added to the Waitlist.'
-          : 'Application submitted successfully!'
-      )
-      setApplyingRole(null)
-      setPitchNote('')
+      setSubmitting(false)
+      setApplyError(error.message.includes('duplicate') ? 'You already booked a slot for this role!' : error.message)
+      return
+    }
+
+    try {
+      const slotNumber = await attachUniqueSlotAndTeamDetails(applyingRole.id, profile.id, isRangoli)
+      setSubmitting(false)
       await refreshDashboardData(profile.id)
+
+      if (slotNumber) {
+        setBookedSlotNumber(slotNumber)
+      } else {
+        alert(
+          statusResult === 'waitlisted'
+            ? 'Seats just filled! You have been added to the Waitlist.'
+            : 'Application submitted successfully!'
+        )
+        setApplyingRole(null)
+        setPitchNote('')
+      }
+    } catch (err) {
+      setSubmitting(false)
+      setApplyError(err?.message || 'Booking saved, but failed to assign slot number.')
     }
   }
 
@@ -340,12 +455,10 @@ export default function App() {
     )
   }
 
-  // SCREEN 1: LOGIN / SIGN UP VIEW
   if (!session) {
     return <AuthView />
   }
 
-  // SCREEN 2: MANDATORY PROFILE SETUP POPUP / GATE BEFORE SELECTING ANY ROLE
   if (!isProfileComplete(profile)) {
     return (
       <div className="fixed inset-0 z-50 bg-[#0B0F14]/55 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
@@ -509,7 +622,6 @@ export default function App() {
     )
   }
 
-  // SCREEN 3: MAIN DASHBOARD (STUDENT VIEW + COMMITTEE ADMIN PANEL)
   const appliedRoleIds = new Set(myApps.map(a => a.role_id))
   const hasVisibleRoles =
     selectedTrack &&
@@ -519,7 +631,6 @@ export default function App() {
 
   return (
     <div className="min-h-screen text-[#0B0F14]">
-      {/* Top Navbar */}
       <header className="bg-white/95 backdrop-blur border-b border-[#0B1A5C]/12 sticky top-0 z-10">
         <div className="max-w-5xl mx-auto px-4 h-16 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 font-extrabold text-lg tracking-tight text-[#0B0F14]">
@@ -584,7 +695,6 @@ export default function App() {
           />
         ) : (
           <>
-            {/* Navigation Tabs */}
             <div className="flex gap-2 mb-6 border-b border-[#0B1A5C]/12 pb-3">
               <button
                 type="button"
@@ -619,10 +729,8 @@ export default function App() {
               </button>
             </div>
 
-            {/* TAB 1: SANKRANTHI SAMBARALU 2027 BAR + AGENDA + TWO BOXES */}
             {activeTab === 'roles' && (
               <div className="space-y-6">
-                {/* Event Title Bar + Collapsible Agenda */}
                 <div className="w-full bg-linear-to-r from-[#0B1A5C] to-[#2F5BFF] text-white rounded-2xl px-6 py-4 shadow-[0_10px_25px_rgba(11,26,92,0.16)] space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
@@ -675,7 +783,6 @@ export default function App() {
                   )}
                 </div>
 
-                {/* Two Boxes: Join a Committee | Perform */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <button
                     type="button"
@@ -732,19 +839,18 @@ export default function App() {
                           selectedTrack === 'perform' ? 'text-white/80' : 'text-[#0B1A5C]/70'
                         }`}
                       >
-                        Dance, Kolattam, Dramatics, Traditional Walk &amp; Cultural Acts
+                        Rangoli, Dance, Kolattam, Dramatics, Traditional Walk &amp; Cultural Acts
                       </p>
                     </div>
                   </button>
                 </div>
 
-                {/* Filtered Role Cards */}
                 {selectedTrack && (
                   <div className="space-y-6 pt-2">
                     {!hasVisibleRoles ? (
                       <div className="bg-white rounded-3xl border border-dashed border-[#0B1A5C]/25 p-10 text-center">
                         <p className="font-bold text-[#0B0F14]">
-                          No {selectedTrack === 'perform' ? 'dance / performer' : 'committee'} roles open right now.
+                          No {selectedTrack === 'perform' ? 'performer' : 'committee'} roles open right now.
                         </p>
                       </div>
                     ) : (
@@ -774,6 +880,7 @@ export default function App() {
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                               {visibleRoles.map(role => {
                                 const title = cleanRoleTitle(role.role_name)
+                                const isRangoli = isRangoliRole(role)
                                 const effectiveMax = /bommalu\s*koluvu/i.test(title) ? 4 : role.max_vacancies
                                 const spotsLeft = Math.max(0, effectiveMax - role.filled_count)
                                 const isFull = spotsLeft === 0
@@ -805,9 +912,9 @@ export default function App() {
                                         <span className="font-mono-tag text-[11px] bg-white text-[#0B0F14] border border-[#0B1A5C]/12 px-2.5 py-0.5 rounded-full">
                                           Year: {role.allowed_years?.join(', ') || 'All'}
                                         </span>
-                                        {role.required_skill && (
-                                          <span className="text-[11px] font-semibold bg-[#EEF2FF] text-[#2F5BFF] border border-[#2F5BFF]/20 px-2.5 py-0.5 rounded-full">
-                                            Skill: {role.required_skill}
+                                        {isRangoli && (
+                                          <span className="text-[11px] font-bold bg-[#EEF2FF] text-[#0B1A5C] border border-[#2F5BFF]/20 px-2.5 py-0.5 rounded-full">
+                                            Solo or Team • Unique Slot ID
                                           </span>
                                         )}
                                       </div>
@@ -820,7 +927,7 @@ export default function App() {
                                           disabled
                                           className="w-full py-2 rounded-full bg-[#D4F53C]/45 text-[#0B0F14] font-bold text-xs flex items-center justify-center gap-1.5"
                                         >
-                                          <CheckCircle2 className="w-4 h-4" /> Applied
+                                          <CheckCircle2 className="w-4 h-4" /> Slot Booked
                                         </button>
                                       ) : !eligible ? (
                                         <button
@@ -836,7 +943,7 @@ export default function App() {
                                           onClick={() => handleOpenApplyModal(role)}
                                           className="w-full py-2.5 rounded-full bg-[#2F5BFF] hover:bg-[#0B1A5C] text-white font-bold text-xs transition cursor-pointer"
                                         >
-                                          {isFull ? 'Join Waitlist' : 'Apply Now'}
+                                          {isRangoli ? 'Book Rangoli Slot' : isFull ? 'Join Waitlist' : 'Apply Now'}
                                         </button>
                                       )}
                                     </div>
@@ -853,7 +960,6 @@ export default function App() {
               </div>
             )}
 
-            {/* TAB 2: MY APPLICATIONS TRACKER */}
             {activeTab === 'applications' && (
               <div className="space-y-3">
                 {myApps.length === 0 ? (
@@ -864,15 +970,25 @@ export default function App() {
                   myApps.map(app => (
                     <div
                       key={app.id}
-                      className="bg-white p-5 rounded-2xl border border-[#0B1A5C]/12 flex items-center justify-between gap-3"
+                      className="bg-white p-5 rounded-2xl border border-[#0B1A5C]/12 flex flex-wrap items-center justify-between gap-3"
                     >
                       <div>
-                        <h4 className="font-bold text-[#0B0F14]">
-                          {cleanRoleTitle(app.volunteer_roles?.role_name)}
-                        </h4>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h4 className="font-bold text-[#0B0F14]">
+                            {cleanRoleTitle(app.volunteer_roles?.role_name)}
+                          </h4>
+                          {app.slot_number && (
+                            <span className="font-mono-tag text-xs font-extrabold bg-[#D4F53C] text-[#0B0F14] px-2.5 py-0.5 rounded-full inline-flex items-center gap-1">
+                              <Ticket className="w-3.5 h-3.5" /> {app.slot_number}
+                            </span>
+                          )}
+                        </div>
                         <p className="text-xs text-[#0B1A5C]/70 mt-0.5">
                           {app.volunteer_roles?.events?.title} •{' '}
                           <span className="font-mono-tag">{app.volunteer_roles?.events?.event_date}</span>
+                          {app.registration_mode === 'team' && app.team_name
+                            ? ` • Team: ${app.team_name} (${1 + (app.team_members?.length || 0)} members)`
+                            : ''}
                         </p>
                       </div>
                       <span
@@ -891,56 +1007,206 @@ export default function App() {
         )}
       </main>
 
-      {/* APPLY MODAL */}
+      {/* APPLY / RANGOLI SLOT BOOKING MODAL */}
       {applyingRole && (
-        <div className="fixed inset-0 bg-[#0B0F14]/50 backdrop-blur-xs flex items-center justify-center p-4 z-50">
-          <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-[#0B1A5C]/15">
-            <h3 className="text-lg font-extrabold text-[#0B0F14]">
-              Apply for {cleanRoleTitle(applyingRole.role_name)}<span className="text-[#2F5BFF]">.</span>
-            </h3>
-            <p className="text-xs text-[#0B1A5C]/75 mt-1">
-              Applying as <strong className="text-[#0B0F14]">{profile.full_name}</strong> ({profile.roll_no} • {profile.phone} • {profile.campus} • {profile.program} • Year {profile.year} {profile.branch})
-            </p>
-
-            {applyingRole.required_skill && !profile.skills?.includes(applyingRole.required_skill) && (
-              <p className="text-xs text-[#0B0F14] bg-[#D4F53C]/35 border border-[#0B1A5C]/15 rounded-xl p-2.5 mt-3 font-medium">
-                Heads up: This role prefers <strong>{applyingRole.required_skill}</strong>, which isn&apos;t listed on your profile—you can still apply and mention your interest below.
-              </p>
-            )}
-
-            <form onSubmit={handleApplySubmit} className="mt-4 space-y-4">
-              <div>
-                <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-1.5">
-                  Short Note / Experience (Optional)
-                </label>
-                <textarea
-                  rows={3}
-                  value={pitchNote}
-                  onChange={e => setPitchNote(e.target.value)}
-                  placeholder="Share why you'd be a great fit for this role..."
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#0B1A5C]/20 bg-[#F5F7FF] text-sm text-[#0B0F14] focus:bg-white focus:border-[#2F5BFF] focus:outline-none"
-                />
-              </div>
-              <div className="flex gap-2 justify-end">
+        <div className="fixed inset-0 bg-[#0B0F14]/50 backdrop-blur-xs flex items-center justify-center p-4 z-50 overflow-y-auto">
+          <div className="bg-white rounded-3xl max-w-lg w-full p-6 shadow-2xl border border-[#0B1A5C]/15 my-auto">
+            {bookedSlotNumber ? (
+              <div className="text-center py-4 space-y-4">
+                <div className="w-12 h-12 rounded-full bg-[#D4F53C] text-[#0B0F14] flex items-center justify-center mx-auto">
+                  <Ticket className="w-6 h-6" />
+                </div>
+                <h3 className="text-xl font-extrabold text-[#0B0F14]">
+                  Rangoli Slot Confirmed<span className="text-[#2F5BFF]">.</span>
+                </h3>
+                <p className="text-xs text-[#0B1A5C]/75">
+                  Save this unique slot number for 08 January 2027 (3.00 pm – 4.30 pm):
+                </p>
+                <div className="font-mono-tag text-2xl font-extrabold bg-[#EEF2FF] text-[#0B1A5C] border-2 border-[#2F5BFF]/30 rounded-2xl py-3 px-4 tracking-wider">
+                  {bookedSlotNumber}
+                </div>
                 <button
                   type="button"
                   onClick={() => {
                     setApplyingRole(null)
-                    setPitchNote('')
+                    setBookedSlotNumber('')
+                    setActiveTab('applications')
                   }}
-                  className="px-4 py-2 text-xs font-bold text-[#0B1A5C] rounded-full hover:bg-[#EEF2FF] transition cursor-pointer"
+                  className="w-full py-2.5 rounded-full bg-[#0B1A5C] text-white text-xs font-extrabold cursor-pointer"
                 >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="px-5 py-2 text-xs font-extrabold bg-[#2F5BFF] hover:bg-[#0B1A5C] disabled:opacity-60 text-white rounded-full transition cursor-pointer"
-                >
-                  {submitting ? 'Submitting...' : 'Confirm Application'}
+                  View in My Applications
                 </button>
               </div>
-            </form>
+            ) : (
+              <>
+                <h3 className="text-lg font-extrabold text-[#0B0F14]">
+                  {isRangoliRole(applyingRole) ? 'Book Rangoli Slot' : `Apply for ${cleanRoleTitle(applyingRole.role_name)}`}
+                  <span className="text-[#2F5BFF]">.</span>
+                </h3>
+                <p className="text-xs text-[#0B1A5C]/75 mt-1">
+                  Lead / Registrant: <strong className="text-[#0B0F14]">{profile.full_name}</strong> ({profile.roll_no} • {profile.phone} • {profile.branch} Y{profile.year})
+                </p>
+
+                {applyError && (
+                  <div className="mt-3 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 text-xs font-semibold">
+                    {applyError}
+                  </div>
+                )}
+
+                <form onSubmit={handleApplySubmit} className="mt-4 space-y-4">
+                  {isRangoliRole(applyingRole) && (
+                    <div className="space-y-3">
+                      <div className="grid grid-cols-2 gap-2">
+                        {['solo', 'team'].map(mode => (
+                          <button
+                            key={mode}
+                            type="button"
+                            onClick={() => setRegistrationMode(mode)}
+                            className={`py-2 rounded-xl text-xs font-extrabold uppercase border transition cursor-pointer ${
+                              registrationMode === mode
+                                ? 'bg-[#0B1A5C] text-white border-[#0B1A5C]'
+                                : 'bg-[#F5F7FF] text-[#0B1A5C] border-[#0B1A5C]/15'
+                            }`}
+                          >
+                            {mode === 'solo' ? 'Solo Entry' : 'Team Entry'}
+                          </button>
+                        ))}
+                      </div>
+
+                      {registrationMode === 'team' && (
+                        <div className="space-y-3 bg-[#F5F7FF] p-4 rounded-2xl border border-[#0B1A5C]/12">
+                          <div>
+                            <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-1">
+                              Team Name
+                            </label>
+                            <input
+                              required
+                              value={teamName}
+                              onChange={e => setTeamName(e.target.value)}
+                              placeholder="e.g. Sankranthi Kala"
+                              className="w-full px-3 py-2 rounded-xl border border-[#0B1A5C]/20 bg-white text-sm"
+                            />
+                          </div>
+
+                          <div className="space-y-2.5">
+                            <div className="flex items-center justify-between">
+                              <span className="text-xs font-bold uppercase tracking-wider text-[#0B1A5C]">
+                                Other Team Members
+                              </span>
+                              <button
+                                type="button"
+                                onClick={addTeamMember}
+                                className="text-xs font-bold text-[#2F5BFF] inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <Plus className="w-3.5 h-3.5" /> Add Member
+                              </button>
+                            </div>
+
+                            {teamMembers.map((member, idx) => (
+                              <div key={idx} className="bg-white p-3 rounded-xl border border-[#0B1A5C]/12 space-y-2">
+                                <div className="flex items-center justify-between text-[11px] font-bold text-[#0B1A5C]/70">
+                                  <span>Member {idx + 2}</span>
+                                  {teamMembers.length > 1 && (
+                                    <button
+                                      type="button"
+                                      onClick={() => removeTeamMember(idx)}
+                                      className="text-rose-600 inline-flex items-center gap-1 cursor-pointer"
+                                    >
+                                      <Trash2 className="w-3 h-3" /> Remove
+                                    </button>
+                                  )}
+                                </div>
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                  <input
+                                    required
+                                    value={member.full_name}
+                                    onChange={e => updateTeamMember(idx, 'full_name', e.target.value)}
+                                    placeholder="Full Name"
+                                    className="px-3 py-2 rounded-lg border border-[#0B1A5C]/15 text-xs"
+                                  />
+                                  <input
+                                    required
+                                    value={member.roll_no}
+                                    onChange={e => updateTeamMember(idx, 'roll_no', e.target.value)}
+                                    placeholder="Roll Number"
+                                    className="font-mono-tag px-3 py-2 rounded-lg border border-[#0B1A5C]/15 text-xs uppercase"
+                                  />
+                                  <input
+                                    required
+                                    type="tel"
+                                    value={member.phone}
+                                    onChange={e => updateTeamMember(idx, 'phone', e.target.value)}
+                                    placeholder="10-digit Mobile"
+                                    className="font-mono-tag px-3 py-2 rounded-lg border border-[#0B1A5C]/15 text-xs"
+                                  />
+                                  <div className="grid grid-cols-2 gap-2">
+                                    <select
+                                      value={member.branch}
+                                      onChange={e => updateTeamMember(idx, 'branch', e.target.value)}
+                                      className="px-2 py-2 rounded-lg border border-[#0B1A5C]/15 text-xs bg-white"
+                                    >
+                                      {BRANCH_OPTIONS.map(b => <option key={b} value={b}>{b}</option>)}
+                                    </select>
+                                    <select
+                                      value={member.year}
+                                      onChange={e => updateTeamMember(idx, 'year', e.target.value)}
+                                      className="px-2 py-2 rounded-lg border border-[#0B1A5C]/15 text-xs bg-white"
+                                    >
+                                      <option value={1}>Y1</option>
+                                      <option value={2}>Y2</option>
+                                      <option value={3}>Y3</option>
+                                      <option value={4}>Y4</option>
+                                    </select>
+                                  </div>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  <div>
+                    <label className="block text-xs font-bold uppercase tracking-wider text-[#0B1A5C] mb-1.5">
+                      Short Note / Design Theme (Optional)
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={pitchNote}
+                      onChange={e => setPitchNote(e.target.value)}
+                      placeholder="Optional note for the coordinators..."
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#0B1A5C]/20 bg-[#F5F7FF] text-sm text-[#0B0F14] focus:bg-white focus:border-[#2F5BFF] focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="flex gap-2 justify-end">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setApplyingRole(null)
+                        setPitchNote('')
+                        setApplyError('')
+                      }}
+                      className="px-4 py-2 text-xs font-bold text-[#0B1A5C] rounded-full hover:bg-[#EEF2FF] transition cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={submitting}
+                      className="px-5 py-2 text-xs font-extrabold bg-[#2F5BFF] hover:bg-[#0B1A5C] disabled:opacity-60 text-white rounded-full transition cursor-pointer"
+                    >
+                      {submitting
+                        ? 'Booking Slot...'
+                        : isRangoliRole(applyingRole)
+                          ? 'Book Slot & Get ID'
+                          : 'Confirm Application'}
+                    </button>
+                  </div>
+                </form>
+              </>
+            )}
           </div>
         </div>
       )}
